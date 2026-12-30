@@ -1,0 +1,12 @@
+# Top-level pins for every platform. requirements-pc.txt is the full Windows lock compiled
+# from this file (uv pip compile requirements.in --python-platform windows --python-version 3.12).
+# torch/torchaudio come from the PyTorch CUDA index on the PC; the same versions are pinned here.
+torch==2.8.0
+torchaudio==2.8.0
+torchcodec==0.7.0
+faster-whisper==1.2.1
+pyannote.audio==4.2.0
+speechbrain==1.1.2
+scipy
+numpy
+pytest
