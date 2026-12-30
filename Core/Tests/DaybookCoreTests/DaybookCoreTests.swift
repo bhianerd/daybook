@@ -134,13 +134,13 @@ final class LogAndReportTests: XCTestCase {
 
     func testDrainPerStep() {
         var events: [LogEvent] = [
-            LogEvent(t: at(0), kind: .settings, mode: "all", detail: "step=\(TestStep.one.rawValue)"),
+            LogEvent(t: at(0), kind: .settings, mode: "all", detail: "step=\(TestStep.d.rawValue)"),
             LogEvent(t: at(0), kind: .start, battery: 1.0, power: "unplugged", lowPower: true, mode: "all"),
         ]
         for m in stride(from: 5.0, through: 60, by: 5) {
             events.append(LogEvent(t: at(m), kind: .battery, battery: Float(1.0 - 0.10 * m / 60), power: "unplugged", lowPower: true))
         }
-        events.append(LogEvent(t: at(60), kind: .settings, mode: "speech", detail: "step=\(TestStep.two.rawValue)"))
+        events.append(LogEvent(t: at(60), kind: .settings, mode: "speech", detail: "step=\(TestStep.e.rawValue)"))
         for m in stride(from: 60.0, through: 120, by: 5) {
             events.append(LogEvent(t: at(m), kind: .battery, battery: Float(0.9 - 0.05 * (m - 60) / 60), power: "unplugged", lowPower: true))
         }
@@ -154,7 +154,7 @@ final class LogAndReportTests: XCTestCase {
             LogEvent(t: at(130), kind: .pause),
         ]
         let r = BatteryReport(events: events)
-        XCTAssertEqual(r.steps.map(\.name), [TestStep.one.rawValue, TestStep.two.rawValue])
+        XCTAssertEqual(r.steps.map(\.name), [TestStep.d.rawValue, TestStep.e.rawValue])
         XCTAssertEqual(r.steps[0].perHour ?? 0, 10, accuracy: 0.2)
         XCTAssertEqual(r.steps[1].perHour ?? 0, 5, accuracy: 0.2)
         XCTAssertEqual(r.steps[0].lowPowerSeen, [true])
@@ -164,5 +164,6 @@ final class LogAndReportTests: XCTestCase {
         XCTAssertEqual(r.resumesFailed, 1)
         XCTAssertEqual(r.recordingHours, 130.0 / 60, accuracy: 1e-6)
         XCTAssertTrue(r.summary.contains("10.0% an hour"))
+        XCTAssertEqual(TestStep.allCases.map(\.mode), [.listen, .gateOnly, .all, .speech, .speech])
     }
 }

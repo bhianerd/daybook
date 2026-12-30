@@ -7,6 +7,10 @@ public struct RecorderSettings: Codable, Equatable, Sendable {
         case all
         /// Keeps the mic open but saves only stretches with speech, plus padding.
         case speech
+        /// Battery test only: mic on, nothing analysed or saved.
+        case listen
+        /// Battery test only: mic on and the speech check running, nothing saved.
+        case gateOnly
     }
 
     public enum Engine: String, Codable, CaseIterable, Sendable {
@@ -30,14 +34,28 @@ public struct RecorderSettings: Codable, Equatable, Sendable {
     public static let batchChoices: [Double] = [30, 60, 90, 120]
 }
 
-/// The three steps of the 3-hour battery test, an hour each.
+/// Battery test steps. They match the WatchBench app's tests B to F, so the
+/// numbers can be compared. (WatchBench's test A, idle with no mic, can't run
+/// here: without the mic the app is suspended in the background and can't log.)
+/// About 35 minutes each fits five steps into a 3-hour test.
 public enum TestStep: String, CaseIterable, Codable, Sendable {
-    case one = "1. All audio, Low Power on"
-    case two = "2. Speech only, Low Power on"
-    case three = "3. Speech only, Low Power off, Always On off"
+    case b = "B. Mic on, nothing saved"
+    case c = "C. Mic + speech check, nothing saved"
+    case d = "D. All audio saved (AAC 24 kbps)"
+    case e = "E. Speech only saved"
+    case f = "F. Speech only, Low Power on"
 
-    public var mode: RecorderSettings.Mode { self == .one ? .all : .speech }
-    public var expectsLowPower: Bool { self != .three }
+    public var mode: RecorderSettings.Mode {
+        switch self {
+        case .b: return .listen
+        case .c: return .gateOnly
+        case .d: return .all
+        case .e, .f: return .speech
+        }
+    }
+
+    /// Whether this step wants Low Power Mode on.
+    public var expectsLowPower: Bool { self == .f }
 }
 
 /// Plans how to delete "the last N minutes": which chunk files go entirely.

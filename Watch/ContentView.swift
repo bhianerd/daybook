@@ -57,6 +57,15 @@ private struct RecordButton: View {
 private struct StatusLine: View {
     @EnvironmentObject private var c: RecorderController
 
+    private var modeLine: String {
+        switch c.settings.mode {
+        case .speech: return c.hearingSpeech ? "Speech only: saving" : "Speech only: listening"
+        case .all: return "Saving all audio"
+        case .listen: return "Test: mic on, saving nothing"
+        case .gateOnly: return c.hearingSpeech ? "Test: speech heard, saving nothing" : "Test: listening, saving nothing"
+        }
+    }
+
     var body: some View {
         VStack(spacing: 2) {
             HStack(spacing: 6) {
@@ -71,8 +80,7 @@ private struct StatusLine: View {
                 }
             }
             if c.status == .recording {
-                Text(c.settings.mode == .speech ? (c.hearingSpeech ? "Speech only: saving" : "Speech only: listening")
-                                                : "Saving all audio")
+                Text(modeLine)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -104,7 +112,7 @@ private struct TestView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Do each step for an hour, screen down, off the charger.")
+                Text("Do each step for about 35 minutes, wrist down, off the charger.")
                     .font(.footnote)
                 ForEach(TestStep.allCases, id: \.self) { s in
                     Button {
@@ -118,7 +126,7 @@ private struct TestView: View {
                 }
                 if let s = c.step, s.expectsLowPower != c.lowPower {
                     Text(s.expectsLowPower ? "Turn Low Power Mode on in Control Center for this step."
-                                           : "Turn Low Power Mode off, and Always On off in Settings > Display & Brightness.")
+                                           : "Turn Low Power Mode off for this step.")
                         .font(.footnote)
                         .foregroundStyle(.yellow)
                 }

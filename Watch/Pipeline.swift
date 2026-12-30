@@ -37,6 +37,19 @@ final class Pipeline: @unchecked Sendable {
 
     private func process(_ window: AudioWindow, rms: Float) {
         let keep: [AudioWindow]
+        switch mode {
+        case .listen:
+            return
+        case .gateOnly:
+            _ = gate.feed(rms: rms, payload: window)
+            if gate.isOpen != wasOpen {
+                wasOpen = gate.isOpen
+                onSpeechChange?(wasOpen)
+            }
+            return
+        case .all, .speech:
+            break
+        }
         if mode == .speech {
             keep = gate.feed(rms: rms, payload: window)
             if gate.isOpen != wasOpen {

@@ -19,6 +19,13 @@ without a workout session; the mechanism isn't public). If it fails: a haptic an
 and the app restarts recording as soon as it is opened. We also ask the system not to interrupt
 us for alerts (`setPrefersNoInterruptionsFromSystemAlerts`).
 
+### Speech check: one cheap state while quiet
+A second opinion (Codex) suggested three states: deep quiet with a check every 250 to 500 ms,
+"possible speech" with checks every 20 to 30 ms, and conversation with full encoding. The gate
+here already checks every 500 ms while quiet and keeps a 2 s pre-roll, so the first words aren't
+lost; a faster middle state would add CPU work without changing what gets saved. Encoding only
+runs while the gate is open. The battery test steps mirror WatchBench's B to F for comparison.
+
 ### Engine, not workout session
 AVAudioEngine tap, 16 kHz mono, our own RMS speech gate every 0.5 s (no per-buffer work), AAC at
 24 kbps written in batches every 90 s on a low-priority queue. No workout session and no
