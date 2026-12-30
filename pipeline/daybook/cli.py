@@ -1,0 +1,162 @@
+"""Command line: python -m daybook <command> ..."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from .config import load_config
+
+
+def _parse_start(value: str) -> datetime:
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None:
+        dt = dt.astimezone()  # naive -> this computer's local zone
+    return dt
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="daybook", description="Daybook local audio pipeline")
+    p.add_argument("--home", type=Path, help="data root (default: $DAYBOOK_HOME or ~/Daybook)")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pr = sub.add_parser("process", help="transcribe and label one day's folder of audio")
+    pr.add_argument("folder", type=Path)
+    pr.add_argument("--start", type=_parse_start,
+                    help="start time of the first file (ISO 8601); files are then laid end to end")
+    pr.add_argument("--day", help="day label YYYY-MM-DD (default: local date of the first file)")
+    pr.add_argument("--diarizer", choices=["auto", "pyannote", "cluster"])
+    pr.add_argument("--embedder", choices=["ecapa", "mfcc"])
+    pr.add_argument("--asr-model", help="faster-whisper model, e.g. large-v3-turbo, small, tiny")
+    pr.add_argument("--device", choices=["auto", "cuda", "cpu"])
+    pr.add_argument("--language", help="force a language code, e.g. en")
+
+    wt = sub.add_parser("whos-this", help="unknown voices waiting for a name")
+    wsub = wt.add_subparsers(dest="action", required=True)
+    wl = wsub.add_parser("list")
+    wl.add_argument("--json", action="store_true")
+    wn = wsub.add_parser("name")
+    wn.add_argument("id")
+    wn.add_argument("person")
+    wsub.add_parser("mark-tv").add_argument("id")
+    nk = wsub.add_parser("never-keep")
+    nk.add_argument("id")
+    nk.add_argument("--forget-voice", action="store_true",
+                    help="also discard the voice itself (future recordings of it will not be auto-dropped)")
+    wsub.add_parser("clip", help="export the sample clips of an item as WAV files").add_argument("id")
+
+    pe = sub.add_parser("people", help="named voices")
+    psub = pe.add_subparsers(dest="action", required=True)
+    pl = psub.add_parser("list")
+    pl.add_argument("--json", action="store_true")
+    pf = psub.add_parser("forget", help="delete a person and their voiceprint entirely")
+    pf.add_argument("person")
+    pf.add_argument("--drop-text", action="store_true", help="also delete their words from transcripts")
+
+    dr = sub.add_parser("doctor", help="check ffmpeg, GPU, models and token")
+    dr.add_argument("--full", action="store_true", help="also load whisper tiny and the pyannote model")
+
+    pn = sub.add_parser("prune", help="expire ignored Who's this? items and old raw audio")
+    pn.add_argument("--dry-run", action="store_true")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(message)s")
+    cfg = load_config(args.home)
+
+    if args.cmd == "doctor":
+        from .doctor import run
+
+        return run(cfg, full=args.full)
+
+    if args.cmd == "process":
+        from .process import process_day
+
+        for opt, attr in (("diarizer", "diarizer"), ("embedder", "embedder"), ("asr_model", "asr_model"),
+                          ("device", "device"), ("language", "language")):
+            if getattr(args, opt):
+                setattr(cfg, attr, getattr(args, opt))
+        out = process_day(args.folder, cfg, start_override=args.start, day=args.day)
+        data = json.loads(out.read_text(encoding="utf-8"))
+        unknown = sum(1 for s in data["speakers"].values() if s["status"] == "unknown")
+        print(f"Wrote {out} and {out.with_suffix('.md').name}: {len(data['segments'])} segments, "
+              f"{len(data['speakers'])} speakers ({unknown} unknown)")
+        return 0
+
+    from .actions import Daybook
+
+    db = Daybook(cfg)
+    if args.cmd == "whos-this":
+        if args.action == "list":
+            items = sorted(db.queue.items().values(), key=lambda i: i["added_at"])
+            if args.json:
+                print(json.dumps(items, indent=2))
+            elif not items:
+                print("Nobody waiting.")
+            for it in items if not args.json else []:
+                days = ", ".join(sorted({o["day"] for o in it["occurrences"]}))
+                hint = ""
+                if it.get("suggestion"):
+                    hint = f"  maybe {it['suggestion']['person']}? ({it['suggestion']['confidence']:.2f})"
+                print(f"{it['id']}  {it['speech_seconds']:>6.0f}s  {days}{hint}")
+                for s in it["samples"][:3]:
+                    print(f"          {s['wall_start'][11:19]}  {s['file']} @ {s['start']:.1f}s  \"{s['snippet']}\"")
+        elif args.action == "name":
+            resolved = db.name(args.id, args.person)
+            extra = f" (also matched {', '.join(resolved[1:])})" if len(resolved) > 1 else ""
+            print(f"Saved {args.person}'s voice{extra}.")
+        elif args.action == "mark-tv":
+            secs = db.block(args.id, "tv")
+            print(f"Marked as TV; dropped {secs:.0f}s of transcript. Future matches are dropped too.")
+        elif args.action == "never-keep":
+            secs = db.block(args.id, "never_keep", remember_voice=not args.forget_voice)
+            tail = "" if args.forget_voice else " Future matches are dropped automatically."
+            print(f"Dropped {secs:.0f}s of transcript and the stored voice sample.{tail}")
+        elif args.action == "clip":
+            item = db._require(args.id)
+            outdir = cfg.home / "whos_this" / "clips"
+            outdir.mkdir(parents=True, exist_ok=True)
+            for n, s in enumerate(item["samples"], 1):
+                out = outdir / f"{args.id}-{n}.wav"
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", str(s["start"]),
+                                "-to", str(s["end"]), "-i", s["path"], "-ac", "1", str(out)], check=True)
+                print(out)
+        return 0
+
+    if args.cmd == "people":
+        if args.action == "list":
+            people = db.people.people()
+            if args.json:
+                print(json.dumps(people, indent=2))
+            elif not people:
+                print("No named voices yet.")
+            for rec in sorted(people.values(), key=lambda r: r["name"].casefold()) if not args.json else []:
+                clips = sum(rec.get("clips", {}).values())
+                print(f"{rec['name']:<24} {clips:>3} clip(s)  last heard {rec.get('last_seen_day', '-')}")
+        elif args.action == "forget":
+            if not db.forget_person(args.person, drop_text=args.drop_text):
+                print(f"No person named {args.person!r}.", file=sys.stderr)
+                return 1
+            print(f"Deleted {args.person}'s voiceprint" + (" and their words." if args.drop_text
+                                                           else "; their lines are now unnamed."))
+        return 0
+
+    if args.cmd == "prune":
+        report = db.prune(dry_run=args.dry_run)
+        verb = "Would delete" if args.dry_run else "Deleted"
+        print(f"{verb} {len(report['whos_this_expired'])} Who's this? item(s) and "
+              f"{len(report['audio_deleted'])} audio file(s) older than {cfg.raw_audio_days} days.")
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
