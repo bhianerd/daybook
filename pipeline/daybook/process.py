@@ -138,6 +138,9 @@ def process_day(
     day = day or files[0].start.astimezone(tz).date().isoformat()
     log.info("%d files for %s", len(files), day)
 
+    # Reprocessing a day renumbers its speakers: drop stale Who's this? references first.
+    queue.forget_day(day)
+
     # 1. Decode and remove silence, keeping only speech samples in memory.
     speech: dict[str, list[tuple[float, float]]] = {}
     clips: dict[tuple[str, float, float], np.ndarray] = {}

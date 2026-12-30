@@ -84,6 +84,22 @@ class WhosThis:
         self._save(data)
         return item_id
 
+    def forget_day(self, day: str) -> list[str]:
+        """Drop every reference to ``day`` (before that day is processed again, since its
+        speaker ids may change). Items left with no occurrences are deleted. Returns them."""
+        data = self._load()
+        emptied = []
+        for item_id, item in data["items"].items():
+            if any(o["day"] == day for o in item["occurrences"]):
+                item["occurrences"] = [o for o in item["occurrences"] if o["day"] != day]
+                item["samples"] = [s for s in item["samples"] if s.get("day") != day]
+                if not item["occurrences"]:
+                    emptied.append(item_id)
+        self._save(data)
+        for item_id in emptied:
+            self.remove(item_id)
+        return emptied
+
     def clear_suggestions(self, person: str) -> None:
         data = self._load()
         changed = False

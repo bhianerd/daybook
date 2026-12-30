@@ -137,3 +137,13 @@ def test_forget_person_everywhere(cfg):
     assert data["segments"][0]["person"] is None and data["speakers"]["S1"]["status"] == "unknown"
     assert db.people.people() == {} and list(db.store.voiceprints_dir.glob("*.npz")) == []
     assert not db.forget_person("Alex")
+
+
+def test_reprocessing_a_day_drops_stale_references(cfg):
+    db = Daybook(cfg)
+    only_today = queue(db, "2026-12-30", "S1", vec(1))
+    both = queue(db, "2026-12-29", "S2", vec(2))
+    queue(db, "2026-12-30", "S4", near(vec(2)))
+    assert db.queue.forget_day("2026-12-30") == [only_today]
+    assert db.queue.get(only_today) is None
+    assert db.queue.get(both)["occurrences"] == [{"day": "2026-12-29", "speaker": "S2"}]

@@ -93,9 +93,15 @@ def test_offline_day_flow(tmp_path, cfg):
     assert data["segments"][0]["start"].startswith("2026-12-30T10:00:0")  # local time
     assert data["speech_seconds"] < sum(f["duration"] for f in data["files"])  # silence removed
 
+    # Running the same day again is idempotent: same speakers, no duplicate Who's this? items.
+    again = json.loads(process_day(day1, cfg, make_transcriber=FakeTranscriber,
+                                   make_diar=lambda: ClusterDiarizer(MfccEmbedder())).read_text())
+    assert again["segments"] == data["segments"]
+
     db = Daybook(cfg)
     items = db.queue.items()
     assert len(items) == 2 and all(i["samples"] for i in items.values())
+    assert all(len(i["occurrences"]) == 1 for i in items.values())
     by_speaker = {i["occurrences"][0]["speaker"]: i["id"] for i in items.values()}
     db.name(by_speaker["S1"], "Alex")
     db.block(by_speaker["S2"], "tv")
