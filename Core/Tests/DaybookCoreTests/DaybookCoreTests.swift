@@ -1,0 +1,168 @@
+import XCTest
+@testable import DaybookCore
+
+final class SpeechGateTests: XCTestCase {
+    func config() -> SpeechGate<Int>.Config {
+        var c = SpeechGate<Int>.Config()
+        c.windowSeconds = 0.5
+        c.preRollSeconds = 1      // 2 windows
+        c.hangoverSeconds = 1.5   // 3 windows
+        return c
+    }
+
+    func testSilenceSavesNothing() {
+        var gate = SpeechGate<Int>(config: config())
+        var kept: [Int] = []
+        for i in 0..<100 { kept += gate.feed(rms: 0.001, payload: i) }
+        XCTAssertTrue(kept.isEmpty)
+        XCTAssertFalse(gate.isOpen)
+    }
+
+    func testSpeechOpensWithPreRollAndClosesAfterHangover() {
+        var gate = SpeechGate<Int>(config: config())
+        var kept: [Int] = []
+        // 0..<10 quiet, 10..<16 speech, 16..<30 quiet
+        for i in 0..<30 {
+            let rms: Float = (10..<16).contains(i) ? 0.1 : 0.001
+            kept += gate.feed(rms: rms, payload: i)
+        }
+        // Opens on the second loud window (11), with the 2 pre-roll windows before
+        // it (9 and 10), stays open through 15, then 3 hangover windows (16, 17, 18).
+        XCTAssertEqual(kept, Array(9...18))
+        XCTAssertFalse(gate.isOpen)
+    }
+
+    func testSingleClickDoesNotOpen() {
+        var gate = SpeechGate<Int>(config: config())
+        var kept: [Int] = []
+        for i in 0..<20 { kept += gate.feed(rms: i == 5 ? 0.2 : 0.001, payload: i) }
+        XCTAssertTrue(kept.isEmpty)
+    }
+
+    func testFloorAdaptsToSteadyNoise() {
+        var gate = SpeechGate<Int>(config: config())
+        // A steady fan at 0.01: after the floor learns it, it stops counting as speech.
+        var keptLate: [Int] = []
+        for i in 0..<600 {
+            let out = gate.feed(rms: 0.01, payload: i)
+            if i > 500 { keptLate += out }
+        }
+        XCTAssertTrue(keptLate.isEmpty, "steady noise should stop opening the gate")
+        // Speech well above the fan still opens it.
+        var kept: [Int] = []
+        for i in 600..<604 { kept += gate.feed(rms: 0.2, payload: i) }
+        XCTAssertFalse(kept.isEmpty)
+    }
+
+    func testRMS() {
+        XCTAssertEqual(rootMeanSquare([Float]()), 0)
+        XCTAssertEqual(rootMeanSquare([0.5, -0.5, 0.5, -0.5] as [Float]), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(rootMeanSquare(int16: [16384, -16384]), 0.5, accuracy: 1e-4)
+    }
+}
+
+final class BatchBufferTests: XCTestCase {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+    func window(at seconds: Double, length: Double = 0.5) -> AudioWindow {
+        AudioWindow(start: t0.addingTimeInterval(seconds), samples: Array(repeating: 1, count: Int(length * 16_000)))
+    }
+
+    func testBatchesAtLength() {
+        var buf = BatchBuffer(batchSeconds: 2)
+        var out: [AudioWindow] = []
+        for i in 0..<9 { out += buf.append(window(at: Double(i) * 0.5)) }
+        XCTAssertEqual(out.count, 2)
+        XCTAssertEqual(out[0].start, t0)
+        XCTAssertEqual(out[0].duration, 2, accuracy: 1e-9)
+        XCTAssertEqual(out[1].start, t0.addingTimeInterval(2))
+        XCTAssertEqual(buf.pendingSeconds, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(buf.flush()?.start, t0.addingTimeInterval(4))
+        XCTAssertNil(buf.flush())
+    }
+
+    func testTimeJumpStartsNewBatch() {
+        var buf = BatchBuffer(batchSeconds: 60)
+        var out: [AudioWindow] = []
+        out += buf.append(window(at: 0))
+        out += buf.append(window(at: 0.5))
+        out += buf.append(window(at: 30)) // the gate skipped silence
+        XCTAssertEqual(out.count, 1)
+        XCTAssertEqual(out[0].duration, 1, accuracy: 1e-9)
+        XCTAssertEqual(buf.pending?.start, t0.addingTimeInterval(30))
+    }
+}
+
+final class ChunkNameTests: XCTestCase {
+    func testRoundTrip() {
+        let d = Date(timeIntervalSince1970: 1_798_675_200) // 2026-12-31T00:00:00Z
+        let name = ChunkName.make(start: d, index: 7)
+        XCTAssertEqual(name, "daybook-20261231T000000Z-0007.m4a")
+        let parsed = ChunkName.parse(name)
+        XCTAssertEqual(parsed?.start, d)
+        XCTAssertEqual(parsed?.index, 7)
+        XCTAssertNil(ChunkName.parse("notes.txt"))
+    }
+
+    func testRecentDeletion() {
+        let now = Date(timeIntervalSince1970: 1_798_675_200)
+        let names = [-30.0, -11, -9, -1].enumerated().map {
+            ChunkName.make(start: now.addingTimeInterval($0.element * 60), index: $0.offset)
+        }
+        // Each file holds 90 s of audio.
+        let picked = RecentDeletion.files(names, lastMinutes: 10, now: now) { _ in 90 }
+        XCTAssertEqual(picked, Array(names[1...]), "a file that ends inside the window goes too")
+    }
+}
+
+final class LogAndReportTests: XCTestCase {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func at(_ minutes: Double) -> Date { t0.addingTimeInterval(minutes * 60) }
+
+    func testJSONLinesRoundTripAndTruncatedLine() {
+        let e = LogEvent(t: t0, kind: .battery, battery: 0.9, power: "unplugged", lowPower: true)
+        let text = e.jsonLine() + "\n" + "{\"t\":\"2027"
+        XCTAssertEqual(LogEvent.parse(lines: text), [e])
+    }
+
+    func testGapDetector() {
+        var g = GapDetector(tolerance: 2)
+        XCTAssertNil(g.observe(start: t0, duration: 0.5))
+        XCTAssertNil(g.observe(start: t0.addingTimeInterval(0.5), duration: 0.5))
+        XCTAssertEqual(g.observe(start: t0.addingTimeInterval(11), duration: 0.5) ?? 0, 10, accuracy: 1e-9)
+    }
+
+    func testDrainPerStep() {
+        var events: [LogEvent] = [
+            LogEvent(t: at(0), kind: .settings, mode: "all", detail: "step=\(TestStep.one.rawValue)"),
+            LogEvent(t: at(0), kind: .start, battery: 1.0, power: "unplugged", lowPower: true, mode: "all"),
+        ]
+        for m in stride(from: 5.0, through: 60, by: 5) {
+            events.append(LogEvent(t: at(m), kind: .battery, battery: Float(1.0 - 0.10 * m / 60), power: "unplugged", lowPower: true))
+        }
+        events.append(LogEvent(t: at(60), kind: .settings, mode: "speech", detail: "step=\(TestStep.two.rawValue)"))
+        for m in stride(from: 60.0, through: 120, by: 5) {
+            events.append(LogEvent(t: at(m), kind: .battery, battery: Float(0.9 - 0.05 * (m - 60) / 60), power: "unplugged", lowPower: true))
+        }
+        events += [
+            LogEvent(t: at(70), kind: .chunk, seconds: 90),
+            LogEvent(t: at(80), kind: .gap, seconds: 12),
+            LogEvent(t: at(90), kind: .interruptionBegan),
+            LogEvent(t: at(91), kind: .resumeAttempt, ok: false),
+            // On the charger: doesn't count.
+            LogEvent(t: at(125), kind: .battery, battery: 0.95, power: "charging", lowPower: true),
+            LogEvent(t: at(130), kind: .pause),
+        ]
+        let r = BatteryReport(events: events)
+        XCTAssertEqual(r.steps.map(\.name), [TestStep.one.rawValue, TestStep.two.rawValue])
+        XCTAssertEqual(r.steps[0].perHour ?? 0, 10, accuracy: 0.2)
+        XCTAssertEqual(r.steps[1].perHour ?? 0, 5, accuracy: 0.2)
+        XCTAssertEqual(r.steps[0].lowPowerSeen, [true])
+        XCTAssertEqual(r.chunks, 1)
+        XCTAssertEqual(r.gaps, 1)
+        XCTAssertEqual(r.interruptions, 1)
+        XCTAssertEqual(r.resumesFailed, 1)
+        XCTAssertEqual(r.recordingHours, 130.0 / 60, accuracy: 1e-6)
+        XCTAssertTrue(r.summary.contains("10.0% an hour"))
+    }
+}

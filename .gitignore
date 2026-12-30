@@ -1,0 +1,21 @@
+# Never commit recordings, transcripts, voiceprints, logs from real use, or keys.
+*.m4a
+*.caf
+*.wav
+*.aac
+*.mp3
+*.flac
+*.npy
+*.jsonl
+*.p8
+.env
+secrets/
+# Xcode
+*.xcodeproj/
+build/
+DerivedData/
+xcuserdata/
+.build/
+.swiftpm/
+*.xcresult
+.DS_Store

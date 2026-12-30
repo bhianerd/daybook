@@ -1,0 +1,395 @@
+import AVFoundation
+import Combine
+import Foundation
+import UserNotifications
+import WatchKit
+
+/// Runs a recording: the audio session, the capture, the speech gate, batching,
+/// interruptions and the battery log. The screen reads its published state.
+@MainActor
+final class RecorderController: ObservableObject {
+    enum Status: Equatable {
+        case idle
+        case recording
+        case interrupted
+        case failed(String)
+
+        var label: String {
+            switch self {
+            case .idle: return "Paused"
+            case .recording: return "Recording"
+            case .interrupted: return "Stopped by a call or Siri"
+            case .failed: return "Couldn't record"
+            }
+        }
+    }
+
+    static let shared = RecorderController()
+
+    @Published private(set) var status: Status = .idle
+    @Published private(set) var startedAt: Date?
+    @Published private(set) var chunkCount = 0
+    @Published private(set) var hearingSpeech = false
+    @Published private(set) var battery: Float?
+    @Published private(set) var lowPower = false
+    @Published private(set) var report = BatteryReport()
+    @Published private(set) var lastMessage: String?
+    @Published var settings: RecorderSettings {
+        didSet {
+            guard settings != oldValue else { return }
+            saveSettings()
+            logSettings(detail: nil)
+        }
+    }
+    @Published var step: TestStep? {
+        didSet {
+            guard let step, step != oldValue else { return }
+            if settings.mode != step.mode { settings.mode = step.mode }
+            logSettings(detail: "step=\(step.rawValue)")
+        }
+    }
+
+    let store = ChunkStore.shared
+    let log = EventLog.shared
+    let synthetic: Bool
+
+    private var capture: AudioCapture?
+    private var recorder: SystemRecorder?
+    private let pipeline = Pipeline()
+    private var batteryTimer: DispatchSourceTimer?
+    private var observers: [NSObjectProtocol] = []
+    private var askedForNotifications = false
+
+    private init() {
+        let defaults = UserDefaults.standard
+        synthetic = defaults.bool(forKey: "DaybookSynthetic")
+        var s = RecorderSettings()
+        if let data = defaults.data(forKey: "settings"),
+           let saved = try? JSONDecoder().decode(RecorderSettings.self, from: data) {
+            s = saved
+        }
+        // Launch arguments win (the UI test passes -DaybookBatchSeconds 5).
+        let batch = defaults.double(forKey: "DaybookBatchSeconds")
+        if batch > 0 { s.batchSeconds = batch }
+        settings = s
+        if let raw = defaults.string(forKey: "step") { step = TestStep(rawValue: raw) }
+
+        WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
+        pipeline.onBatch = { [weak self] batch in self?.write(batch) }
+        pipeline.onSpeechChange = { [weak self] open in
+            Task { @MainActor in self?.hearingSpeech = open }
+        }
+        observeAudioSession()
+        let pruned = store.prune(olderThanDays: s.keepDays)
+        if pruned > 0 { log.add(LogEvent(kind: .note, detail: "deleted \(pruned) chunks older than \(s.keepDays) days")) }
+        chunkCount = store.chunkNames().count
+        readBattery()
+        refreshReport()
+    }
+
+    // MARK: - Start and pause
+
+    func toggle() {
+        if status == .recording { pause() } else { start(reason: "tap") }
+    }
+
+    func start(reason: String) {
+        if !synthetic {
+            switch AVAudioApplication.shared.recordPermission {
+            case .undetermined:
+                AVAudioApplication.requestRecordPermission { granted in
+                    Task { @MainActor in
+                        if granted { self.start(reason: reason) } else { self.status = .failed(Self.micOff) }
+                    }
+                }
+                return
+            case .denied:
+                status = .failed(Self.micOff)
+                return
+            default:
+                break
+            }
+        }
+        requestNotificationsOnce()
+        let resuming = status == .interrupted
+        do {
+            try activateSession()
+            try beginCapture()
+            status = .recording
+            lastMessage = nil
+            if !resuming || startedAt == nil { startedAt = Date() }
+            let b = batterySnapshot()
+            if resuming {
+                log.add(LogEvent(kind: .resumeAttempt, battery: b.level, power: b.power, lowPower: b.lowPower, ok: true, detail: reason))
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            } else {
+                log.add(LogEvent(kind: .start, battery: b.level, power: b.power, lowPower: b.lowPower,
+                                 mode: settings.mode.rawValue, engine: settings.engine.rawValue,
+                                 batchSeconds: settings.batchSeconds, detail: synthetic ? "synthetic" : reason))
+            }
+            startBatteryTimer()
+        } catch {
+            endCapture(keepPending: false)
+            if resuming {
+                log.add(LogEvent(kind: .resumeAttempt, ok: false, detail: "\(reason): \(error.localizedDescription)"))
+                lastMessage = "Couldn't restart: tap the button."
+            } else {
+                status = .failed(error.localizedDescription)
+                log.add(LogEvent(kind: .note, ok: false, detail: "start failed: \(error.localizedDescription)"))
+            }
+        }
+    }
+
+    func pause() {
+        endCapture(keepPending: true)
+        status = .idle
+        startedAt = nil
+        let b = batterySnapshot()
+        log.add(LogEvent(kind: .pause, battery: b.level, power: b.power, lowPower: b.lowPower))
+        stopBatteryTimer()
+        if !synthetic {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        refreshReport()
+    }
+
+    private static let micOff = "Microphone access is off. Turn it on in Settings > Privacy & Security > Microphone."
+
+    private func activateSession() throws {
+        guard !synthetic else { return }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.record, mode: .default, options: [])
+        // Fewer, larger buffers and a low sample rate: less work, fewer wake-ups.
+        try? session.setPreferredSampleRate(16_000)
+        try? session.setPreferredIOBufferDuration(0.5)
+        // Ringtones and other alerts shouldn't stop us (calls themselves still do).
+        try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
+        try session.setActive(true)
+    }
+
+    private func beginCapture() throws {
+        let s = settings
+        pipeline.configure(mode: s.mode, batchSeconds: s.batchSeconds)
+        if s.engine == .recorder && !synthetic {
+            let r = SystemRecorder(store: store)
+            r.onRotate = { [weak self] url, seconds, ok, error in
+                Task { @MainActor in self?.recorderRotated(url: url, seconds: seconds, ok: ok, error: error) }
+            }
+            try r.start(batchSeconds: s.batchSeconds, bitRate: s.bitRate)
+            recorder = r
+            return
+        }
+        let c: AudioCapture = synthetic ? SyntheticCapture() : EngineCapture()
+        let pipeline = self.pipeline
+        c.onWindow = { window, rms in pipeline.feed(window, rms: rms) }
+        c.onGap = { [weak self] seconds in self?.log.add(LogEvent(kind: .gap, seconds: seconds)) }
+        try c.start()
+        capture = c
+    }
+
+    private func endCapture(keepPending: Bool) {
+        capture?.stop()
+        capture = nil
+        if let r = recorder {
+            r.stop()
+            recorder = nil
+        }
+        pipeline.finish(keep: keepPending)
+        chunkCount = store.chunkNames().count
+    }
+
+    // MARK: - Writing
+
+    nonisolated private func write(_ batch: AudioWindow) {
+        Task { @MainActor in
+            let bitRate = self.settings.bitRate
+            self.store.write(batch, bitRate: bitRate) { result in
+                Task { @MainActor in
+                    switch result {
+                    case .success(let (_, bytes)):
+                        self.log.add(LogEvent(kind: .chunk, seconds: batch.duration, bytes: bytes))
+                        self.chunkCount += 1
+                    case .failure(let error):
+                        self.log.add(LogEvent(kind: .writeFailed, detail: error.localizedDescription))
+                    }
+                }
+            }
+        }
+    }
+
+    private func recorderRotated(url: URL?, seconds: Double, ok: Bool, error: String?) {
+        if url != nil {
+            log.add(LogEvent(kind: .chunk, seconds: seconds, detail: "recorder"))
+            chunkCount = store.chunkNames().count
+        }
+        log.add(LogEvent(kind: .resumeAttempt, ok: ok, detail: ok ? "recorder new file" : "recorder new file: \(error ?? "")"))
+        if !ok { interrupted(reason: "the recorder couldn't start a new file") }
+    }
+
+    // MARK: - Interruptions
+
+    private func observeAudioSession() {
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            Task { @MainActor in self?.handleInterruption(type: raw.flatMap { AVAudioSession.InterruptionType(rawValue: $0) }, options: options) }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+            Task { @MainActor in self?.log.add(LogEvent(kind: .routeChange, detail: "reason \(reason)")) }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.log.add(LogEvent(kind: .mediaReset))
+                self?.interrupted(reason: "the audio system restarted")
+            }
+        })
+        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.status == .recording, self.capture is EngineCapture else { return }
+                self.log.add(LogEvent(kind: .note, detail: "engine configuration changed"))
+                self.interrupted(reason: "the audio setup changed")
+                self.start(reason: "auto after configuration change")
+            }
+        })
+    }
+
+    private func handleInterruption(type: AVAudioSession.InterruptionType?, options: UInt) {
+        switch type {
+        case .began:
+            log.add(LogEvent(kind: .interruptionBegan, battery: batterySnapshot().level))
+            if status == .recording { interrupted(reason: "a call or Siri") }
+        case .ended:
+            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
+            log.add(LogEvent(kind: .interruptionEnded, detail: shouldResume ? "shouldResume" : nil))
+            // Apple says this fails while we're in the background; we try anyway and log it.
+            if status == .interrupted { start(reason: "auto after interruption") }
+        default:
+            break
+        }
+    }
+
+    /// Recording stopped without the user asking: keep what we have and tell them.
+    private func interrupted(reason: String) {
+        guard status == .recording else { return }
+        endCapture(keepPending: true)
+        status = .interrupted
+        WKInterfaceDevice.current().play(.retry)
+        let content = UNMutableNotificationContent()
+        content.title = "Daybook stopped recording"
+        content.body = "\(reason.prefix(1).uppercased() + reason.dropFirst()) stopped it. Open Daybook to start again."
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "interrupted", content: content, trigger: nil))
+    }
+
+    /// Called when the app comes to the front.
+    func becameActive() {
+        log.add(LogEvent(kind: .phase, detail: "active"))
+        readBattery()
+        if status == .interrupted { start(reason: "auto on open") }
+        refreshReport()
+    }
+
+    func phaseChanged(_ name: String) {
+        log.add(LogEvent(kind: .phase, detail: name))
+    }
+
+    private func requestNotificationsOnce() {
+        guard !askedForNotifications, !synthetic else { return }
+        askedForNotifications = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    // MARK: - Battery
+
+    struct BatterySnapshot { var level: Float?; var power: String; var lowPower: Bool }
+
+    func batterySnapshot() -> BatterySnapshot {
+        let device = WKInterfaceDevice.current()
+        let level: Float? = device.batteryLevel >= 0 ? device.batteryLevel : nil
+        let power: String
+        switch device.batteryState {
+        case .charging: power = "charging"
+        case .full: power = "full"
+        case .unplugged: power = "unplugged"
+        default: power = "unknown"
+        }
+        return BatterySnapshot(level: level, power: power, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+
+    private func readBattery() {
+        let b = batterySnapshot()
+        battery = b.level
+        lowPower = b.lowPower
+    }
+
+    var onCharger: Bool { ["charging", "full"].contains(batterySnapshot().power) }
+
+    private func startBatteryTimer() {
+        stopBatteryTimer()
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + 300, repeating: 300, leeway: .seconds(30))
+        t.setEventHandler { [weak self] in
+            Task { @MainActor in self?.batteryTick() }
+        }
+        batteryTimer = t
+        t.resume()
+    }
+
+    private func stopBatteryTimer() {
+        batteryTimer?.cancel()
+        batteryTimer = nil
+    }
+
+    private func batteryTick() {
+        let b = batterySnapshot()
+        battery = b.level
+        lowPower = b.lowPower
+        log.add(LogEvent(kind: .battery, battery: b.level, power: b.power, lowPower: b.lowPower,
+                         mode: settings.mode.rawValue, engine: settings.engine.rawValue))
+        if onCharger { WatchSync.shared.sendAll(reason: "on charger") }
+    }
+
+    // MARK: - Settings, deleting, report
+
+    private func saveSettings() {
+        if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: "settings") }
+    }
+
+    private func logSettings(detail: String?) {
+        if let step { UserDefaults.standard.set(step.rawValue, forKey: "step") }
+        log.add(LogEvent(kind: .settings, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                         mode: settings.mode.rawValue, engine: settings.engine.rawValue,
+                         batchSeconds: settings.batchSeconds, detail: detail))
+        // Mode and engine take effect at once while recording.
+        if status == .recording {
+            endCapture(keepPending: true)
+            do { try beginCapture() } catch { status = .failed(error.localizedDescription) }
+        }
+    }
+
+    /// Deletes the last ten minutes: what's still in memory and any chunk that overlaps them.
+    func deleteLastTenMinutes() {
+        pipeline.finish(keep: false)
+        let names = RecentDeletion.files(store.chunkNames(), lastMinutes: 10, now: Date()) { self.store.duration(of: $0) }
+        store.delete(names)
+        chunkCount = store.chunkNames().count
+        log.add(LogEvent(kind: .note, detail: "deleted the last 10 minutes (\(names.count) chunks)"))
+        lastMessage = "Deleted the last 10 minutes."
+    }
+
+    func deleteEverything() {
+        pipeline.finish(keep: false)
+        store.delete(store.chunkNames())
+        chunkCount = 0
+        log.add(LogEvent(kind: .note, detail: "deleted all audio on the watch"))
+        lastMessage = "Deleted all audio on the watch."
+    }
+
+    func refreshReport() {
+        report = BatteryReport(events: log.events())
+    }
+
+    func say(_ message: String) { lastMessage = message }
+}

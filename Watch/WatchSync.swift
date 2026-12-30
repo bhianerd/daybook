@@ -1,0 +1,56 @@
+import Foundation
+import WatchConnectivity
+
+/// Sends chunk files and the test log to the iPhone, only while the watch is
+/// on its charger, so no radio time is spent during the day. A chunk is
+/// deleted from the watch once the iPhone has it.
+final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
+    static let shared = WatchSync()
+
+    private let queue = DispatchQueue(label: "daybook.sync", qos: .utility)
+    private var inFlight: Set<String> = []
+
+    func activate() {
+        guard WCSession.isSupported() else { return }
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+    }
+
+    /// Queues every chunk that isn't already on its way, plus a copy of the log.
+    func sendAll(reason: String) {
+        queue.async {
+            let session = WCSession.default
+            guard session.activationState == .activated else { return }
+            let store = ChunkStore.shared
+            var sent = 0
+            for name in store.chunkNames() where !self.inFlight.contains(name) {
+                self.inFlight.insert(name)
+                session.transferFile(store.url(for: name), metadata: ["kind": "chunk", "name": name])
+                sent += 1
+            }
+            // The log is small: send a fresh copy each time.
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("test-log-\(Int(Date().timeIntervalSince1970)).jsonl")
+            if (try? FileManager.default.copyItem(at: EventLog.shared.fileURL, to: copy)) != nil {
+                session.transferFile(copy, metadata: ["kind": "log"])
+            }
+            EventLog.shared.add(LogEvent(kind: .sync, detail: "\(reason): queued \(sent) chunks"))
+        }
+    }
+
+    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
+
+    func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        let meta = fileTransfer.file.metadata ?? [:]
+        queue.async {
+            if meta["kind"] as? String == "chunk", let name = meta["name"] as? String {
+                self.inFlight.remove(name)
+                if error == nil { ChunkStore.shared.delete([name]) }
+            } else {
+                try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
+            }
+            if let error {
+                EventLog.shared.add(LogEvent(kind: .sync, ok: false, detail: error.localizedDescription))
+            }
+        }
+    }
+}
