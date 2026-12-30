@@ -159,9 +159,8 @@ final class RecorderController: ObservableObject {
         guard !synthetic else { return }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .default, options: [])
-        // Fewer, larger buffers and a low sample rate: less work, fewer wake-ups.
-        try? session.setPreferredSampleRate(16_000)
-        try? session.setPreferredIOBufferDuration(0.5)
+        // watchOS has no preferred sample rate or buffer length (iOS only): EngineCapture
+        // asks for large tap buffers and converts to 16 kHz itself.
         // Ringtones and other alerts shouldn't stop us (calls themselves still do).
         try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
         try session.setActive(true)

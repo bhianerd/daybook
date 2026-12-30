@@ -31,7 +31,7 @@ final class SystemRecorder: NSObject, AVAudioRecorderDelegate {
     func stop() {
         timer?.cancel()
         timer = nil
-        queue.sync { finishFile() }
+        queue.sync { _ = finishFile() }
     }
 
     private func beginFile() throws {
