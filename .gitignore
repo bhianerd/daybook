@@ -19,3 +19,6 @@ xcuserdata/
 .swiftpm/
 *.xcresult
 .DS_Store
+# Made by XcodeGen from project.yml
+Phone/Info.plist
+Watch/Info.plist
