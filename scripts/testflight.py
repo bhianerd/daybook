@@ -198,7 +198,10 @@ def ensure_internal_group(app):
     if any(g["attributes"].get("isInternalGroup") for g in groups(app)):
         return
     testers = []
-    for g in call("GET", "/betaGroups?filter[name]=%s&limit=50" % INTERNAL_GROUP)["data"]:
+    # Prefer another app's group of the same name, else any internal group in the account.
+    named = call("GET", "/betaGroups?filter[name]=%s&limit=50" % INTERNAL_GROUP)["data"]
+    others = call("GET", "/betaGroups?filter[isInternalGroup]=true&limit=50")["data"]
+    for g in named + others:
         if g["attributes"].get("isInternalGroup"):
             testers = call("GET", "/betaGroups/%s/relationships/betaTesters?limit=50" % g["id"])["data"]
             if testers:
