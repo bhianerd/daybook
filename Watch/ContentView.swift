@@ -196,6 +196,10 @@ private struct TestView: View {
                         Text("Done around \(t.finishes.formatted(date: .omitted, time: .shortened))")
                             .font(Theme.body()).foregroundStyle(.secondary)
                             .accessibilityIdentifier("autoTestStatus")
+                        if c.lowPower {
+                            Text("Low Power Mode is on, so this is a Low Power run.")
+                                .font(Theme.body(.caption2)).foregroundStyle(Theme.warning)
+                        }
                     }
                     Button("Stop the test", role: .destructive) { c.stopAutoTest() }
                         .accessibilityIdentifier("stopAutoTest")
@@ -209,7 +213,7 @@ private struct TestView: View {
                     }
                     .tint(Theme.paused)
                     .accessibilityIdentifier("runAutoTest")
-                    Text("Runs steps B to E by itself, about 35 minutes each (about 2 hours 20 minutes), then stops and tells you. Keep the watch off the charger and on your wrist. Step F needs Low Power Mode, which only you can turn on, so it's left out.")
+                    Text("Runs steps B to E by itself, about 35 minutes each (about 2 hours 20 minutes), then stops and tells you. Keep the watch off the charger and on your wrist. If Low Power Mode is on, the whole run counts as a Low Power run.")
                         .font(Theme.body(.caption2)).foregroundStyle(.secondary)
                 }
                 Divider()
@@ -224,7 +228,7 @@ private struct TestView: View {
                         }
                     }
                 }
-                if let s = c.step, s.expectsLowPower != c.lowPower {
+                if c.autoTest == nil, let s = c.step, s.expectsLowPower != c.lowPower {
                     Text(s.expectsLowPower ? "Turn Low Power Mode on in Control Center for this step."
                                            : "Turn Low Power Mode off for this step.")
                         .font(.footnote)
@@ -257,6 +261,23 @@ private struct SettingsView: View {
                 ForEach(RecorderSettings.batchChoices, id: \.self) { s in
                     Text("\(Int(s)) s").tag(s)
                 }
+            }
+            Section {
+                Toggle("Record on a schedule", isOn: $c.hours.enabled)
+                    .accessibilityIdentifier("hoursToggle")
+                if c.hours.enabled {
+                    Picker("Start", selection: $c.hours.startHour) {
+                        ForEach(0..<24, id: \.self) { h in Text(AutoRecording.label(hour: h)).tag(h) }
+                    }
+                    Picker("Stop", selection: $c.hours.endHour) {
+                        ForEach(0..<24, id: \.self) { h in Text(AutoRecording.label(hour: h)).tag(h) }
+                    }
+                }
+                Toggle("Stop on the charger", isOn: $c.hours.stopOnCharger)
+            } header: {
+                Text("Recording hours")
+            } footer: {
+                Text("At the start time you get a tap-to-start reminder, and Daybook starts as soon as you open it. watchOS won't let it turn the mic on by itself. It stops on its own at the stop time or when the watch goes on its charger.")
             }
             Section {
                 Button("Send to iPhone now") {

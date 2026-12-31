@@ -27,11 +27,18 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching() {
         UNUserNotificationCenter.current().delegate = self
         WatchSync.shared.activate()
+        Task { @MainActor in RecorderController.shared.scheduleDailyReminder() }
     }
 
     // Show the "stopped recording" alert even while the app is open.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if notification.request.identifier == RecorderController.dailyReminderID {
+            // The app is open: start right here instead of showing "tap to start".
+            completionHandler([])
+            Task { @MainActor in RecorderController.shared.becameActive() }
+            return
+        }
         completionHandler([.banner, .sound])
     }
 }

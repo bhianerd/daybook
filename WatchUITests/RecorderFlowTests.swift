@@ -5,7 +5,7 @@ import XCTest
 final class RecorderFlowTests: XCTestCase {
     func testStartWriteChunksAndPause() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5"]
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookNoHours", "YES"]
         app.launch()
 
         let button = app.buttons["recordButton"]
@@ -39,7 +39,7 @@ final class RecorderFlowTests: XCTestCase {
     /// The one-tap battery test with 4-second steps: it moves through B to E and stops by itself.
     func testAutomaticBatteryTestRunsAllStepsAndStops() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookAutoStepSeconds", "4"]
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookAutoStepSeconds", "4", "-DaybookNoHours", "YES"]
         app.launch()
         let open = app.buttons["Battery test"]
         XCTAssertTrue(open.waitForExistence(timeout: 15))
@@ -54,6 +54,23 @@ final class RecorderFlowTests: XCTestCase {
         // 4 steps x 4 s, plus slack: the run button comes back when it's done.
         XCTAssertTrue(run.waitForExistence(timeout: 45), "the test should finish by itself")
         attachScreenshot(app, name: "auto test finished")
+    }
+
+    /// Inside the recording hours, opening the app starts recording with no tap.
+    func testOpeningInsideRecordingHoursStartsByItself() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookHoursAllDay", "YES"]
+        app.launch()
+        let status = app.descendants(matching: .any)["statusLabel"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'REC'"), object: status)
+        if XCTWaiter.wait(for: [shown], timeout: 10) != .completed {
+            XCTFail("should start recording on open; screen was:\n\(app.debugDescription)")
+        }
+        attachScreenshot(app, name: "started on open")
+        app.buttons["recordButton"].tap()
+        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Paused'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 8), .completed)
     }
 
     private func attachScreenshot(_ app: XCUIApplication, name: String) {

@@ -56,3 +56,7 @@ target the web, Android or iPhone and don't fit a 44 mm screen. The best-looking
 own watchOS design: SF Pro Rounded, SF Symbols, full-screen tinted backgrounds (containerBackground) and
 round tinted icons, as in jordansinger/SwiftUI-Kit's watchOS samples. Daybook uses that with one accent per
 state (Shared/Theme.swift), so it looks native and stays cheap to draw.
+
+## Recording hours instead of always on (0.6.0)
+
+Abs wants recording to follow when he wears the watch, not run forever. watchOS gives apps no public on-wrist signal, and an app can't start the microphone unless it's on screen. So: a daily window (default 8 AM to 11 PM) with a tap-to-start reminder at the start time; opening the app inside the window starts recording with no tap; recording stops by itself at the end of the window or when the watch goes on its charger (the one reliable "off the wrist" sign an app can see). Stops are checked with the 5-minute battery reading, and only on a change, so a recording started by hand outside the hours keeps going. A pause by hand holds until the next window. The decisions live in DaybookCore (RecordingHours, AutoRecording) with unit tests. The one-tap battery test labels the run as Low Power when Low Power Mode is on, instead of asking him to turn it off.

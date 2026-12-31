@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0 (build 6)
+
+What to Test: Daybook now keeps recording hours, 8 AM to 11 PM to start (change them in Settings, Recording hours). At 8 AM the watch shows a Start Daybook reminder: tap it, or just open the app, and recording starts with no other tap. It stops by itself at 11 PM or when the watch goes on its charger (up to 5 minutes later). If you pause by hand, it stays off until the next day's hours. The battery test also works in Low Power Mode now: it labels the run as a Low Power run instead of asking you to turn it off.
+
 ## 0.5.0 (build 5)
 
 What to Test: The battery test now runs itself. On the watch, open Daybook, tap Battery test, then Run the whole test. It goes through steps B to E on its own, about 35 minutes each (about 2 hours 20 minutes), never stopping the microphone, then stops and taps your wrist. Keep the watch on your wrist and off the charger. When it's done, put the watch on its charger near your iPhone, open Daybook on the iPhone and share the battery test summary.

@@ -53,6 +53,19 @@ final class RecorderController: ObservableObject {
         }
     }
 
+    /// When the app records by itself. Saved apart from `settings` so older saved settings still load.
+    @Published var hours: RecordingHours {
+        didSet {
+            guard hours != oldValue else { return }
+            if let data = try? JSONEncoder().encode(hours) { UserDefaults.standard.set(data, forKey: "hours") }
+            log.add(LogEvent(kind: .settings, detail: "hours \(hours.enabled ? "\(hours.startHour)-\(hours.endHour)" : "off") charger-stop=\(hours.stopOnCharger)"))
+            scheduleDailyReminder()
+        }
+    }
+    /// For the periodic check: only a change (leaving the hours, going on the charger) stops recording.
+    private var wasInsideHours = false
+    private var wasOnCharger = false
+
     let store = ChunkStore.shared
     let log = EventLog.shared
     let synthetic: Bool
@@ -75,6 +88,14 @@ final class RecorderController: ObservableObject {
         // Launch arguments win (the UI test passes -DaybookBatchSeconds 5).
         let batch = defaults.double(forKey: "DaybookBatchSeconds")
         if batch > 0 { s.batchSeconds = batch }
+        var h = RecordingHours()
+        if let data = defaults.data(forKey: "hours"), let saved = try? JSONDecoder().decode(RecordingHours.self, from: data) { h = saved }
+        if defaults.bool(forKey: "DaybookNoHours") { h.enabled = false }  // UI tests start by hand
+        if defaults.bool(forKey: "DaybookHoursAllDay") {  // UI test for starting on open
+            h = RecordingHours(startHour: 0, endHour: 0)
+            defaults.removeObject(forKey: "pausedByUser")
+        }
+        hours = h
         settings = s
         if let raw = defaults.string(forKey: "step") { step = TestStep(rawValue: raw) }
 
@@ -95,7 +116,12 @@ final class RecorderController: ObservableObject {
 
     func toggle() {
         if autoTest != nil { stopAutoTest(); return }  // Pause during the test ends it
-        if status == .recording { pause() } else { start(reason: "tap") }
+        if status == .recording {
+            pause()
+            UserDefaults.standard.set(Date(), forKey: "pausedByUser")
+        } else {
+            start(reason: "tap")
+        }
     }
 
     func start(reason: String) {
@@ -132,6 +158,8 @@ final class RecorderController: ObservableObject {
                                  mode: settings.mode.rawValue, engine: settings.engine.rawValue,
                                  batchSeconds: settings.batchSeconds, detail: synthetic ? "synthetic" : reason))
             }
+            wasInsideHours = hours.contains(Date())
+            wasOnCharger = onCharger
             startBatteryTimer()
         } catch {
             endCapture(keepPending: false)
@@ -319,7 +347,13 @@ final class RecorderController: ObservableObject {
         log.add(LogEvent(kind: .phase, detail: "active"))
         readBattery()
         publishWidgetStatus()  // clears a "recording" left behind if the app was closed
-        if status == .interrupted { start(reason: "auto on open") }
+        if status == .interrupted {
+            start(reason: "auto on open")
+        } else if status != .recording, autoTest == nil,
+                  AutoRecording.shouldStartOnOpen(hours: hours, now: Date(), onCharger: onCharger,
+                                                  pausedByUser: UserDefaults.standard.object(forKey: "pausedByUser") as? Date) {
+            start(reason: "recording hours")
+        }
         refreshReport()
     }
 
@@ -394,7 +428,42 @@ final class RecorderController: ObservableObject {
         log.add(LogEvent(kind: .battery, battery: b.level, power: b.power, lowPower: b.lowPower,
                          mode: settings.mode.rawValue, engine: settings.engine.rawValue))
         if onCharger { WatchSync.shared.sendAll(reason: "on charger") }
+        checkSchedule()
     }
+
+    /// Stops when the recording hours end or the watch goes on its charger. Runs with the
+    /// five-minute battery reading, so a stop can come up to five minutes late.
+    private func checkSchedule() {
+        guard status == .recording else { return }
+        let inside = hours.contains(Date())
+        let charging = onCharger
+        defer { wasInsideHours = inside; wasOnCharger = charging }
+        guard let why = AutoRecording.shouldStop(hours: hours, wasInside: wasInsideHours, isInside: inside,
+                                                 wasOnCharger: wasOnCharger, isOnCharger: charging,
+                                                 runningTest: autoTest != nil) else { return }
+        log.add(LogEvent(kind: .note, detail: "stopped: \(why.rawValue)"))
+        if autoTest != nil { stopAutoTest() } else { pause() }
+        lastMessage = why == .charger ? "Stopped on the charger. Open Daybook to start again."
+                                      : "Recording hours are over. See you tomorrow."
+    }
+
+    /// A daily reminder at the start of the recording hours. watchOS won't let the app turn
+    /// the microphone on by itself, so tapping this (or opening the app) starts recording.
+    func scheduleDailyReminder() {
+        guard !synthetic else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.dailyReminderID])
+        guard hours.enabled else { return }
+        requestNotificationsOnce()
+        let content = UNMutableNotificationContent()
+        content.title = "Start Daybook"
+        content.body = "Tap to start recording for the day."
+        content.sound = .default
+        let trigger = UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: hours.startHour, minute: 0), repeats: true)
+        center.add(UNNotificationRequest(identifier: Self.dailyReminderID, content: content, trigger: trigger))
+    }
+
+    static let dailyReminderID = "daily-start"
 
     // MARK: - Settings, deleting, report
 
@@ -445,7 +514,8 @@ final class RecorderController: ObservableObject {
     private var autoTimer: DispatchSourceTimer?
     private var engineBeforeTest: RecorderSettings.Engine?
 
-    /// Steps the app can run by itself. F needs Low Power Mode, which only the wearer can turn on.
+    /// Steps the app can run by itself. If Low Power Mode is on when it starts, the whole run
+    /// is a Low Power run: every reading records it, and the report labels it.
     static let autoSteps: [TestStep] = [.b, .c, .d, .e]
 
     /// One tap: records with the engine and moves through steps B to E on its own, about
@@ -458,7 +528,9 @@ final class RecorderController: ObservableObject {
         engineBeforeTest = settings.engine
         if settings.engine != .engine { settings.engine = .engine }
         step = Self.autoSteps[0]
-        log.add(LogEvent(kind: .note, detail: "auto test started: \(Self.autoSteps.count) steps of \(Int(stepSeconds)) s"))
+        let lp = ProcessInfo.processInfo.isLowPowerModeEnabled
+        log.add(LogEvent(kind: .note, lowPower: lp,
+                         detail: "auto test started: \(Self.autoSteps.count) steps of \(Int(stepSeconds)) s\(lp ? ", Low Power Mode on" : "")"))
         start(reason: "auto test")
         guard status == .recording else {
             lastMessage = "Couldn't start the test. Check the microphone, then try again."

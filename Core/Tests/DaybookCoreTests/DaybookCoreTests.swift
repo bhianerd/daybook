@@ -208,3 +208,67 @@ final class LogAndReportTests: XCTestCase {
         XCTAssertEqual(r.steps.reduce(0) { $0 + $1.hours }, 5.0 / 60, accuracy: 1e-6)
     }
 }
+
+final class RecordingHoursTests: XCTestCase {
+    private var cal: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/Chicago")!
+        return c
+    }()
+
+    private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        cal.date(from: DateComponents(year: 2027, month: 1, day: day, hour: hour, minute: minute))!
+    }
+
+    func testDaytimeWindow() {
+        let h = RecordingHours(startHour: 8, endHour: 23)
+        XCTAssertFalse(h.contains(at(5, 7, 59), calendar: cal))
+        XCTAssertTrue(h.contains(at(5, 8), calendar: cal))
+        XCTAssertTrue(h.contains(at(5, 22, 59), calendar: cal))
+        XCTAssertFalse(h.contains(at(5, 23), calendar: cal))
+    }
+
+    func testWindowPastMidnight() {
+        let h = RecordingHours(startHour: 20, endHour: 2)
+        XCTAssertTrue(h.contains(at(5, 23), calendar: cal))
+        XCTAssertTrue(h.contains(at(6, 1), calendar: cal))
+        XCTAssertFalse(h.contains(at(6, 2), calendar: cal))
+        XCTAssertEqual(h.windowDay(for: at(6, 1), calendar: cal), cal.startOfDay(for: at(5, 12)))
+    }
+
+    func testOpensStartOnlyInsideHoursAndOffTheCharger() {
+        let h = RecordingHours(startHour: 8, endHour: 23)
+        XCTAssertTrue(AutoRecording.shouldStartOnOpen(hours: h, now: at(5, 9), onCharger: false, pausedByUser: nil, calendar: cal))
+        XCTAssertFalse(AutoRecording.shouldStartOnOpen(hours: h, now: at(5, 6), onCharger: false, pausedByUser: nil, calendar: cal))
+        XCTAssertFalse(AutoRecording.shouldStartOnOpen(hours: h, now: at(5, 9), onCharger: true, pausedByUser: nil, calendar: cal))
+        var off = h; off.enabled = false
+        XCTAssertFalse(AutoRecording.shouldStartOnOpen(hours: off, now: at(5, 9), onCharger: false, pausedByUser: nil, calendar: cal))
+    }
+
+    func testPausingByHandHoldsUntilTheNextWindow() {
+        let h = RecordingHours(startHour: 8, endHour: 23)
+        let paused = at(5, 10)
+        XCTAssertFalse(AutoRecording.shouldStartOnOpen(hours: h, now: at(5, 15), onCharger: false, pausedByUser: paused, calendar: cal))
+        XCTAssertTrue(AutoRecording.shouldStartOnOpen(hours: h, now: at(6, 9), onCharger: false, pausedByUser: paused, calendar: cal))
+        // A pause after the window closed doesn't block the next morning.
+        XCTAssertTrue(AutoRecording.shouldStartOnOpen(hours: h, now: at(6, 9), onCharger: false, pausedByUser: at(5, 23, 30), calendar: cal))
+    }
+
+    func testStopsOnlyOnAChange() {
+        let h = RecordingHours(startHour: 8, endHour: 23)
+        XCTAssertEqual(AutoRecording.shouldStop(hours: h, wasInside: true, isInside: false, wasOnCharger: false, isOnCharger: false, runningTest: false), .endOfHours)
+        // Started by hand outside the hours: keeps going.
+        XCTAssertNil(AutoRecording.shouldStop(hours: h, wasInside: false, isInside: false, wasOnCharger: false, isOnCharger: false, runningTest: false))
+        XCTAssertEqual(AutoRecording.shouldStop(hours: h, wasInside: true, isInside: true, wasOnCharger: false, isOnCharger: true, runningTest: false), .charger)
+        XCTAssertNil(AutoRecording.shouldStop(hours: h, wasInside: true, isInside: true, wasOnCharger: true, isOnCharger: true, runningTest: false))
+        // A battery test the wearer started isn't cut off by the end of the hours.
+        XCTAssertNil(AutoRecording.shouldStop(hours: h, wasInside: true, isInside: false, wasOnCharger: false, isOnCharger: false, runningTest: true))
+    }
+
+    func testHourLabels() {
+        XCTAssertEqual(AutoRecording.label(hour: 0), "12 AM")
+        XCTAssertEqual(AutoRecording.label(hour: 8), "8 AM")
+        XCTAssertEqual(AutoRecording.label(hour: 12), "12 PM")
+        XCTAssertEqual(AutoRecording.label(hour: 23), "11 PM")
+    }
+}
