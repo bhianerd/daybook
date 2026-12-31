@@ -207,3 +207,43 @@ def test_places_section_in_transcript_markdown():
     assert "## Places" in md
     assert "- 09:00–10:00 · Test Cafe, 1 Example St" in md
     assert "- 12:00, still there · Unnamed place" in md
+
+
+def test_day_context_opens_renders_and_expires(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    from daybook.cli import attach_context
+    from daybook.transcript import save
+    from daybook.vault import public_key_bytes, seal_bytes
+
+    nas = tmp_path / "nas"
+    vault = Vault(tmp_path / "home", root=nas, keep_days=30)
+    pub = public_key_bytes(vault.private_key)
+    (nas / "context").mkdir()
+    ctx = {"day": "2027-01-01", "calendar": [{"title": "Team sync", "start": "2027-01-01T15:00:00Z",
+                                              "end": "2027-01-01T15:30:00Z", "all_day": False}],
+           "workouts": [{"type": "Tennis", "start": "2027-01-01T18:00:00Z", "end": "2027-01-01T19:00:00Z", "minutes": 60}],
+           "photos": ["2027-01-01T20:00:00Z", "2027-01-01T20:05:00Z", "2027-01-01T23:00:00Z"]}
+    name = "context-2027-01-01.json"
+    (nas / "context" / (name + ".dbk2")).write_bytes(seal_bytes(pub, name, json.dumps(ctx).encode()))
+    got = vault.context("2027-01-01")
+    assert got["workouts"][0]["type"] == "Tennis" and vault.context("2027-01-02") == {}
+    assert vault.entries() == []
+
+    t = tmp_path / "t.json"
+    save(t, {"schema": "daybook.transcript/1", "day": "2027-01-01", "timezone": "UTC", "generated_at": "x",
+             "models": {"asr": "a", "diarizer": "d"}, "speakers": {}, "segments": [], "files": []})
+    attach_context(t, got, "UTC")
+    md = t.with_suffix(".md").read_text()
+    assert "- Calendar 15:00–15:30 · Team sync" in md
+    assert "- Workout 18:00 · Tennis, 60 min" in md
+    assert "- 3 photo(s): 20:00–20:05 (2), 23:00" in md
+
+    later = datetime(2027, 2, 15, tzinfo=timezone.utc)
+    assert vault.expired_places(later) == [nas / "context" / (name + ".dbk2")]
+    spec = importlib.util.spec_from_file_location(
+        "prune_nas", Path(__file__).resolve().parents[2] / "nas" / "prune_nas.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.expired(nas, 30, later) == [nas / "context" / (name + ".dbk2")]

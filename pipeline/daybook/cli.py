@@ -35,6 +35,22 @@ def attach_places(transcript_json: Path, places: list[dict], timezone_name: str 
     save(transcript_json, data)  # also rewrites transcript.md
 
 
+def attach_context(transcript_json: Path, ctx: dict, timezone_name: str | None) -> None:
+    """Adds calendar events, workouts and photo times to the transcript files."""
+    if not any(ctx.values()):
+        return
+    from .process import local_tz
+    from .transcript import load, save
+
+    tz = local_tz(timezone_name)
+    hm = lambda iso: datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(tz).strftime("%H:%M")  # noqa: E731
+    data = load(transcript_json)
+    data["calendar"] = [dict(e, local_from=hm(e["start"]), local_to=hm(e["end"])) for e in ctx.get("calendar", [])]
+    data["workouts"] = [dict(w, local_from=hm(w["start"])) for w in ctx.get("workouts", [])]
+    data["photo_times"] = [hm(t) for t in ctx.get("photos", [])]
+    save(transcript_json, data)
+
+
 def polish_transcript(transcript_json: Path, mode: str) -> dict:
     """Tags Telugu segments and (mode "codex") has Codex translate them; rewrites the files."""
     from .polish import polish
@@ -145,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
             with vault.opened(entries) as folder:
                 out = process_day(folder, cfg, start_override=args.start, day=args.day or args.vault_day)
             attach_places(out, vault.places(args.vault_day), cfg.timezone)
+            attach_context(out, vault.context(args.vault_day), cfg.timezone)
         elif args.folder:
             out = process_day(args.folder, cfg, start_override=args.start, day=args.day)
         else:

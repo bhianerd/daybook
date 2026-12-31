@@ -86,6 +86,21 @@ def _label(seg: dict) -> str:
     return f"Unknown {seg['speaker']}" if seg.get("speaker") else "Unknown"
 
 
+def _photo_runs(times: list[str]) -> list[str]:
+    """Groups photo times ("HH:MM", sorted) into runs no more than 20 minutes apart."""
+    def mins(t: str) -> int:
+        h, m = t.split(":")
+        return int(h) * 60 + int(m)
+
+    runs: list[list[str]] = []
+    for t in times:
+        if runs and mins(t) - mins(runs[-1][-1]) <= 20:
+            runs[-1].append(t)
+        else:
+            runs.append([t])
+    return [r[0] if len(r) == 1 else f"{r[0]}–{r[-1]} ({len(r)})" for r in runs]
+
+
 def render_markdown(data: dict) -> str:
     files = {f["id"]: f["name"] for f in data["files"]}
     lines = [f"# Transcript — {data['day']}", "",
@@ -102,6 +117,17 @@ def render_markdown(data: dict) -> str:
     dropped = {k: v for k, v in data.get("dropped", {}).items() if v}
     if dropped:
         lines += ["Dropped: " + ", ".join(f"{k.replace('_seconds', '')} {v:.0f}s" for k, v in dropped.items()), ""]
+    context_lines = []
+    for e in data.get("calendar") or []:
+        when = "all day" if e.get("all_day") else f"{e['local_from']}–{e['local_to']}"
+        context_lines.append(f"- Calendar {when} · {e.get('title') or 'Event'}" + (f" ({e['location']})" if e.get("location") else ""))
+    for w in data.get("workouts") or []:
+        context_lines.append(f"- Workout {w['local_from']} · {w.get('type', 'Workout')}, {w.get('minutes', '?')} min")
+    photos = data.get("photo_times") or []
+    if photos:
+        context_lines.append(f"- {len(photos)} photo(s): " + ", ".join(_photo_runs(photos)))
+    if context_lines:
+        lines += ["## Day", "", *context_lines, ""]
     places = data.get("places") or []
     if places:
         lines += ["## Places", ""]

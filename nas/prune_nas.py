@@ -22,6 +22,7 @@ from pathlib import Path
 
 NAME = re.compile(r"^daybook-(\d{8}T\d{6})Z-\d+\.[A-Za-z0-9]+\.dbk2?$")
 # Places the iPhone logged: deleted after the same number of days; keep marks don't apply.
+CONTEXT = re.compile(r"^context-(\d{4}-\d{2}-\d{2})\.json\.dbk2$")
 PLACE = re.compile(r"^place-(\d{8}T\d{6})Z\.json\.dbk2$")
 
 
@@ -51,6 +52,11 @@ def expired(root: Path, days: int, now: datetime) -> list[Path]:
     cutoff = now - timedelta(days=days)
     out = []
     for p in sorted(root.rglob("*")):
+        ctx = CONTEXT.match(p.name)
+        if p.is_file() and ctx:
+            if datetime.strptime(ctx.group(1), "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1) <= cutoff:
+                out.append(p)
+            continue
         place = PLACE.match(p.name)
         if p.is_file() and place:
             if datetime.strptime(place.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc) <= cutoff:

@@ -55,6 +55,8 @@ PUBLIC_KEY_FILE = "daybook-public-key.txt"
 # Places the iPhone logged (Core Location visits), sealed like audio, kept under places/<day>/.
 PLACE_PREFIX = "place-"
 PLACES_DIR = "places"
+CONTEXT_DIR = "context"
+CONTEXT_NAME = re.compile(r"^context-(\d{4}-\d{2}-\d{2})\.json\.dbk2$")
 PLACE_NAME = re.compile(r"^place-(\d{8}T\d{6})Z\.json\.dbk2$")
 HKDF_INFO = b"daybook-audio-v1"
 
@@ -326,7 +328,7 @@ class Vault:
         out = []
         index = self._index()
         files = [p for p in self.root.rglob("*") if p.is_file() and p.suffix in (SUFFIX, SEALED_SUFFIX)
-                 and not p.name.startswith(PLACE_PREFIX)]
+                 and not p.name.startswith((PLACE_PREFIX, "context-"))]
         for p in sorted(files):
             name = p.name[: -len(p.suffix)]
             info = index.get(name, {})
@@ -410,6 +412,18 @@ class Vault:
             out.append({k: visit.get(k) for k in ("arrived", "left", "name", "address", "lat", "lon")})
         return sorted(out, key=lambda v: v["arrived"])
 
+    def context(self, day: str) -> dict:
+        """Calendar events, workouts and photo times the iPhone saved for ``day`` ({} if none)."""
+        p = self.root / CONTEXT_DIR / f"context-{day}.json{SEALED_SUFFIX}"
+        if not p.is_file():
+            return {}
+        try:
+            data = json.loads(open_sealed(self.private_key, p.name[: -len(SEALED_SUFFIX)], p.read_bytes()))
+        except Exception:  # noqa: BLE001
+            log.warning("skipping unreadable context file %s", p.name)
+            return {}
+        return {k: data.get(k) or [] for k in ("calendar", "workouts", "photos")}
+
     def expired_places(self, now: datetime | None = None) -> list[Path]:
         """Place files logged more than ``keep_days`` ago (by the time in their name)."""
         if self.keep_days <= 0:
@@ -419,6 +433,11 @@ class Vault:
         for p in self._place_files():
             m = PLACE_NAME.match(p.name)
             if m and datetime.strptime(m.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc) <= cutoff:
+                out.append(p)
+        ctx = self.root / CONTEXT_DIR
+        for p in sorted(ctx.glob("context-*" + SEALED_SUFFIX)) if ctx.is_dir() else []:
+            m = CONTEXT_NAME.match(p.name)
+            if m and datetime.strptime(m.group(1), "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1) <= cutoff:
                 out.append(p)
         return out
 
