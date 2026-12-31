@@ -132,6 +132,13 @@ private struct StatusLine: View {
                     .font(Theme.body())
                     .foregroundStyle(.secondary)
             }
+            if c.notSaving {
+                Text("Not saving audio. Check the message above.")
+                    .font(.footnote)
+                    .foregroundStyle(.yellow)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("notSavingLabel")
+            }
             if case .failed(let why) = c.status {
                 Text(why).font(Theme.body()).foregroundStyle(Theme.recording).multilineTextAlignment(.center)
             }
