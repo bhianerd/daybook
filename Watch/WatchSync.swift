@@ -66,7 +66,7 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
         let keeps = saved.filter(ChunkStore.isKeepName)
         queue.async {
             ChunkStore.shared.delete(names)
-            ChunkStore.shared.deleteKeeps(keeps)
+            ChunkStore.shared.markKeepsSent(keeps)  // still protects its audio until that's sent too
             EventLog.shared.add(LogEvent(kind: .sync, detail: "iPhone saved \(names.count) chunks"))
         }
     }

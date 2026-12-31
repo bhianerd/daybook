@@ -35,6 +35,8 @@ final class RecorderController: ObservableObject {
     @Published private(set) var lowPower = false
     @Published private(set) var report = BatteryReport()
     @Published private(set) var lastMessage: String?
+    /// Whether `lastMessage` is a problem (warning style) or just a confirmation.
+    @Published private(set) var lastMessageWarns = false
     /// True after a batch failed to save, until one saves again.
     @Published private(set) var notSaving = false
     @Published var settings: RecorderSettings {
@@ -110,12 +112,17 @@ final class RecorderController: ObservableObject {
         chunkCount = store.chunkNames().count
         readBattery()
         refreshReport()
+        restoreEngine()  // a battery test was cut short by the app closing: back to normal recording
     }
 
     // MARK: - Start and pause
 
     func toggle() {
-        if autoTest != nil { stopAutoTest(); return }  // Pause during the test ends it
+        if autoTest != nil {  // Pause during the test ends it, and counts as pausing by hand
+            stopAutoTest()
+            UserDefaults.standard.set(Date(), forKey: "pausedByUser")
+            return
+        }
         if status == .recording {
             pause()
             UserDefaults.standard.set(Date(), forKey: "pausedByUser")
@@ -158,6 +165,7 @@ final class RecorderController: ObservableObject {
                                  mode: settings.mode.rawValue, engine: settings.engine.rawValue,
                                  batchSeconds: settings.batchSeconds, detail: synthetic ? "synthetic" : reason))
             }
+            if reason == "tap" { UserDefaults.standard.removeObject(forKey: "pausedByUser") }
             wasInsideHours = hours.contains(Date())
             wasOnCharger = onCharger
             startBatteryTimer()
@@ -165,7 +173,7 @@ final class RecorderController: ObservableObject {
             endCapture(keepPending: false)
             if resuming {
                 log.add(LogEvent(kind: .resumeAttempt, ok: false, detail: "\(reason): \(error.localizedDescription)"))
-                lastMessage = "Couldn't restart: tap the button."
+                show(warning: "Couldn't restart: tap the button.")
             } else {
                 status = .failed(error.localizedDescription)
                 log.add(LogEvent(kind: .note, ok: false, detail: "start failed: \(error.localizedDescription)"))
@@ -248,7 +256,7 @@ final class RecorderController: ObservableObject {
                         self.chunkCount += 1
                         if self.notSaving {
                             self.notSaving = false
-                            self.lastMessage = "Saving audio again."
+                            self.show("Saving audio again.")
                         }
                     case .failure(ChunkStore.WriteError.deleted):
                         break
@@ -264,7 +272,7 @@ final class RecorderController: ObservableObject {
     /// Audio couldn't be saved (storage full, encoder error). Say so on screen and once
     /// as an alert, rather than showing REC while batches are lost.
     private func writeFailed(_ error: Error) {
-        lastMessage = "Couldn't save audio: \(error.localizedDescription)"
+        show(warning: "Couldn't save audio: \(error.localizedDescription)")
         guard !notSaving else { return }
         notSaving = true
         WKInterfaceDevice.current().play(.failure)
@@ -399,10 +407,20 @@ final class RecorderController: ObservableObject {
     private func publishWidgetStatus() {
         let now = SharedStatus(recording: status == .recording, since: status == .recording ? startedAt : nil, heartbeat: Date())
         let changed = lastShared?.recording != now.recording || lastShared?.since != now.since
-        now.save()
+        guard now.save() else {
+            // Keep the last state that did save, and try again shortly: after a pause there's
+            // no heartbeat to retry, and a lost "recording" leaves the widget on Paused.
+            if changed && widgetRetries < 3 {
+                widgetRetries += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.publishWidgetStatus() }
+            }
+            return
+        }
+        widgetRetries = 0
         lastShared = now
         if changed { WidgetCenter.shared.reloadAllTimelines() }
     }
+    private var widgetRetries = 0
 
     private func startBatteryTimer() {
         stopBatteryTimer()
@@ -443,8 +461,8 @@ final class RecorderController: ObservableObject {
                                                  runningTest: autoTest != nil) else { return }
         log.add(LogEvent(kind: .note, detail: "stopped: \(why.rawValue)"))
         if autoTest != nil { stopAutoTest() } else { pause() }
-        lastMessage = why == .charger ? "Stopped on the charger. Open Daybook to start again."
-                                      : "Recording hours are over. See you tomorrow."
+        show(why == .charger ? "Stopped on the charger. Open Daybook to start again."
+                                      : "Recording hours are over. See you tomorrow.")
     }
 
     /// A daily reminder at the start of the recording hours. watchOS won't let the app turn
@@ -512,7 +530,11 @@ final class RecorderController: ObservableObject {
 
     @Published private(set) var autoTest: AutoTest?
     private var autoTimer: DispatchSourceTimer?
-    private var engineBeforeTest: RecorderSettings.Engine?
+
+    /// What recording looked like before the test, saved to disk so a test cut short by the
+    /// app closing still puts normal recording back on the next launch.
+    private struct BeforeTest: Codable { var engine: RecorderSettings.Engine; var mode: RecorderSettings.Mode; var step: String? }
+    private static let beforeTestKey = "beforeAutoTest"
 
     /// Steps the app can run by itself. If Low Power Mode is on when it starts, the whole run
     /// is a Low Power run: every reading records it, and the report labels it.
@@ -522,18 +544,29 @@ final class RecorderController: ObservableObject {
     /// 35 minutes each, without ever stopping the microphone, then pauses, tells the wearer
     /// and keeps the log for the iPhone.
     func startAutoTest() {
+        if !synthetic, AVAudioApplication.shared.recordPermission == .undetermined {
+            // Ask first, and start the test only once the answer is in.
+            AVAudioApplication.requestRecordPermission { granted in
+                Task { @MainActor in
+                    if granted { self.startAutoTest() } else { self.status = .failed(Self.micOff) }
+                }
+            }
+            return
+        }
         let seconds = UserDefaults.standard.double(forKey: "DaybookAutoStepSeconds")
         let stepSeconds = seconds > 0 ? seconds : 35 * 60
         if status == .recording { pause() }
-        engineBeforeTest = settings.engine
+        let before = BeforeTest(engine: settings.engine, mode: settings.mode, step: step?.rawValue)
+        UserDefaults.standard.set(try? JSONEncoder().encode(before), forKey: Self.beforeTestKey)
         if settings.engine != .engine { settings.engine = .engine }
         step = Self.autoSteps[0]
+        settings.mode = Self.autoSteps[0].mode  // even if B was already picked with another mode
         let lp = ProcessInfo.processInfo.isLowPowerModeEnabled
         log.add(LogEvent(kind: .note, lowPower: lp,
                          detail: "auto test started: \(Self.autoSteps.count) steps of \(Int(stepSeconds)) s\(lp ? ", Low Power Mode on" : "")"))
         start(reason: "auto test")
         guard status == .recording else {
-            lastMessage = "Couldn't start the test. Check the microphone, then try again."
+            show(warning: "Couldn't start the test. Check the microphone, then try again.")
             restoreEngine()
             return
         }
@@ -557,13 +590,23 @@ final class RecorderController: ObservableObject {
             content.body = "Put the watch on its charger with the iPhone nearby, and the results go to your iPhone."
             content.sound = .default
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "autotest", content: content, trigger: nil))
-            lastMessage = "Battery test finished. Charge the watch to send the results to your iPhone."
+            show("Battery test finished. Charge the watch to send the results to your iPhone.")
         }
     }
 
+    /// Puts back the engine, mode and step from before the test, so normal recording saves
+    /// audio again (steps B and C save nothing).
     private func restoreEngine() {
-        if let e = engineBeforeTest, e != settings.engine { settings.engine = e }
-        engineBeforeTest = nil
+        let defaults = UserDefaults.standard
+        guard let data = defaults.data(forKey: Self.beforeTestKey),
+              let before = try? JSONDecoder().decode(BeforeTest.self, from: data) else { return }
+        defaults.removeObject(forKey: Self.beforeTestKey)
+        step = nil
+        defaults.removeObject(forKey: "step")
+        if settings.engine != before.engine { settings.engine = before.engine }
+        // Never leave a save-nothing test mode behind as the everyday setting.
+        let mode = [.listen, .gateOnly].contains(before.mode) ? RecorderSettings.Mode.speech : before.mode
+        if settings.mode != mode { settings.mode = mode }
     }
 
     private func scheduleNextStep(after seconds: TimeInterval) {
@@ -578,9 +621,10 @@ final class RecorderController: ObservableObject {
     }
 
     private func advanceAutoTest() {
-        guard var test = autoTest else { return }
+        guard autoTest != nil else { return }
         // Log a battery reading at each boundary so every step has a clean start and end.
         batteryTick()
+        guard var test = autoTest else { return }  // the reading saw the charger and stopped the test
         guard test.index + 1 < test.steps.count else {
             stopAutoTest(finished: true)
             return
@@ -605,7 +649,7 @@ final class RecorderController: ObservableObject {
         }
         chunkCount = store.chunkNames().count
         log.add(LogEvent(kind: .note, detail: "deleted the last 10 minutes (\(names.count) chunks)"))
-        lastMessage = "Deleted the last 10 minutes."
+        show("Deleted the last 10 minutes.")
     }
 
     func deleteEverything() {
@@ -614,7 +658,7 @@ final class RecorderController: ObservableObject {
         _ = store.deleteRecent(from: .distantPast, now: Date()) { $0 }
         chunkCount = store.chunkNames().count
         log.add(LogEvent(kind: .note, detail: "deleted all audio on the watch"))
-        lastMessage = "Deleted all audio on the watch."
+        show("Deleted all audio on the watch.")
     }
 
     /// "Keep this conversation": marks 15 minutes before and after now so the PC keeps
@@ -624,10 +668,10 @@ final class RecorderController: ObservableObject {
         do {
             try store.writeKeepMark(from: now.addingTimeInterval(-15 * 60), to: now.addingTimeInterval(15 * 60), now: now)
             log.add(LogEvent(kind: .note, detail: "keep mark: 15 minutes either side"))
-            lastMessage = "Keeping 15 minutes before and after now. It won't be deleted after 30 days."
+            show("Keeping 15 minutes before and after now. It won't be deleted after 30 days.")
             WKInterfaceDevice.current().play(.success)
         } catch {
-            lastMessage = "Couldn't save the keep mark: \(error.localizedDescription)"
+            show(warning: "Couldn't save the keep mark: \(error.localizedDescription)")
         }
     }
 
@@ -635,5 +679,8 @@ final class RecorderController: ObservableObject {
         report = BatteryReport(events: log.events())
     }
 
-    func say(_ message: String) { lastMessage = message }
+    func say(_ message: String) { show(message) }
+
+    private func show(_ message: String) { lastMessage = message; lastMessageWarns = false }
+    private func show(warning message: String) { lastMessage = message; lastMessageWarns = true }
 }

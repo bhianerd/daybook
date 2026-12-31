@@ -235,7 +235,10 @@ struct NASSettingsView: View {
                     Task { await nas.connect() }
                 }
                 .disabled(nas.busy || nas.settings.baseURL.isEmpty)
-                if let fp = nas.fingerprint {
+                if let fp = nas.pendingFingerprint {
+                    LabeledContent("Code from the NAS", value: fp)
+                    Button("The codes match") { nas.confirmKey() }
+                } else if let fp = nas.fingerprint {
                     LabeledContent("PC key code", value: fp)
                 }
                 Button("Send to the NAS now") {

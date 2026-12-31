@@ -51,7 +51,20 @@ final class NASUploader: ObservableObject {
         UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: "nas.settings")
     }
 
-    var isSetUp: Bool { publicKey != nil && !settings.baseURL.isEmpty }
+    /// The NAS folder the confirmed key came from. A key only counts for that folder, so
+    /// changing the address means connecting (and checking the code) again.
+    private var keyURL: String? {
+        get { UserDefaults.standard.string(forKey: "nas.keyURL") }
+        set { UserDefaults.standard.set(newValue, forKey: "nas.keyURL") }
+    }
+    private var trimmedURL: String { settings.baseURL.trimmingCharacters(in: .whitespaces) }
+
+    var isSetUp: Bool { publicKey != nil && !trimmedURL.isEmpty && keyURL == trimmedURL }
+
+    /// A key fetched from the NAS but not yet checked against the code the PC printed.
+    @Published private(set) var pendingFingerprint: String?
+    private var pendingKey: Data?
+    private var pendingURL: String?
 
     var onCharger: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
 
@@ -90,9 +103,11 @@ final class NASUploader: ObservableObject {
             guard parts.count == 3, parts[0] == "daybook-x25519", let pk = Data(base64Encoded: parts[1]), pk.count == 32,
                   Self.fingerprint(of: pk) == parts[2] else { throw NASError.badKeyFile }
             _ = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: pk)
-            publicKey = pk
-            fingerprint = parts[2]
-            status = "Connected. Check the code matches the one on your PC."
+            // Not used until you confirm the code: a file on the NAS alone doesn't prove it's your PC's.
+            pendingKey = pk
+            pendingURL = trimmedURL
+            pendingFingerprint = parts[2]
+            status = "Check this code matches the one your PC printed, then tap The codes match."
         } catch {
             status = "Couldn't connect: \(error.localizedDescription)"
         }
@@ -119,13 +134,38 @@ final class NASUploader: ObservableObject {
         return Data("DBK2".utf8) + ephPub + box.nonce.withUnsafeBytes { Data($0) } + box.ciphertext + box.tag
     }
 
+    /// The wearer checked the code against the PC: from now on recordings are sealed to this key.
+    func confirmKey() {
+        guard let pk = pendingKey, let url = pendingURL, url == trimmedURL else {
+            status = "The NAS address changed. Connect again."
+            return
+        }
+        publicKey = pk
+        keyURL = url
+        fingerprint = pendingFingerprint
+        pendingKey = nil; pendingURL = nil; pendingFingerprint = nil
+        status = "Ready"
+    }
+
     // MARK: upload
+
+    /// Where one upload run goes, fixed when it starts so edits apply only to the next run.
+    struct Destination { var base: URL; var auth: String; var recipient: Data }
+
+    private func destination(recipient: Data = Data()) throws -> Destination {
+        guard var base = URL(string: trimmedURL) else { throw NASError.badURL }
+        if !base.path.hasSuffix("/") { base.appendPathComponent("") }
+        let cred = Data("\(settings.username):\(password() ?? "")".utf8).base64EncodedString()
+        return Destination(base: base, auth: "Basic \(cred)", recipient: recipient)
+    }
 
     /// Uploads every recording and keep mark waiting in `folder`, then deletes the local
     /// copies the NAS confirmed. Returns how many recordings went up.
     @discardableResult
     func uploadAll(from folder: URL, manual: Bool = false) async -> Int {
-        guard isSetUp, let recipient = publicKey else { status = "Set up the NAS first"; return 0 }
+        guard isSetUp, let recipient = publicKey, let dest = try? destination(recipient: recipient) else {
+            status = "Set up the NAS first"; return 0
+        }
         guard manual || onCharger else { status = "Waiting for the charger"; return 0 }
         guard !busy else { return 0 }
         busy = true
@@ -136,30 +176,32 @@ final class NASUploader: ObservableObject {
         let dayFormat = DateFormatter()
         dayFormat.dateFormat = "yyyy-MM-dd"
         for name in names {
+            // Automatic uploads are for the charger only: stop if it's unplugged mid-run.
+            if !manual && !onCharger { status = "Paused: off the charger"; failed += 1; break }
             let local = folder.appendingPathComponent(name)
             do {
                 if let chunk = ChunkName.parse(name) {
-                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: recipient)
+                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
                     let day = dayFormat.string(from: chunk.start)
-                    try await makeFolder(day)
-                    try await put(sealed, path: "\(day)/\(name).dbk2")
+                    try await makeFolder(day, dest)
+                    try await put(sealed, path: "\(day)/\(name).dbk2", dest)
                     try fm.removeItem(at: local)
                     sent += 1
                 } else if name.range(of: DayContext.pattern, options: .regularExpression) != nil {
-                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: recipient)
-                    try await makeFolder("context")
-                    try await put(sealed, path: "context/\(name).dbk2")
+                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
+                    try await makeFolder("context", dest)
+                    try await put(sealed, path: "context/\(name).dbk2", dest)
                     try fm.removeItem(at: local)
                 } else if let arrived = PlaceFile.arrival(name) {
-                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: recipient)
+                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
                     let day = dayFormat.string(from: arrived)
-                    try await makeFolder("places")
-                    try await makeFolder("places/\(day)")
-                    try await put(sealed, path: "places/\(day)/\(name).dbk2")
+                    try await makeFolder("places", dest)
+                    try await makeFolder("places/\(day)", dest)
+                    try await put(sealed, path: "places/\(day)/\(name).dbk2", dest)
                     try fm.removeItem(at: local)
                 } else if name.range(of: #"^keep-\d{8}T\d{6}Z\.json$"#, options: .regularExpression) != nil {
-                    try await makeFolder("keeps")
-                    try await put(try Data(contentsOf: local), path: "keeps/\(name)")
+                    try await makeFolder("keeps", dest)
+                    try await put(try Data(contentsOf: local), path: "keeps/\(name)", dest)
                     try fm.removeItem(at: local)
                 }
             } catch {
@@ -176,30 +218,29 @@ final class NASUploader: ObservableObject {
         return sent
     }
 
-    private func makeFolder(_ path: String) async throws {
-        let (_, resp) = try await request("MKCOL", path: path)
+    private func makeFolder(_ path: String, _ dest: Destination) async throws {
+        let (_, resp) = try await request("MKCOL", path: path, dest: dest)
         // 201 made it, 405 it's already there.
         guard [201, 405].contains(resp.statusCode) else { throw NASError.http(resp.statusCode, "making \(path)") }
     }
 
-    private func put(_ data: Data, path: String) async throws {
-        let (_, resp) = try await request("PUT", path: path, body: data)
+    private func put(_ data: Data, path: String, _ dest: Destination) async throws {
+        let (_, resp) = try await request("PUT", path: path, body: data, dest: dest)
         guard [200, 201, 204].contains(resp.statusCode) else { throw NASError.http(resp.statusCode, "uploading") }
         // Only trust the upload once the NAS reports the whole file.
-        let (_, head) = try await request("HEAD", path: path)
+        let (_, head) = try await request("HEAD", path: path, dest: dest)
         let size = Int(head.value(forHTTPHeaderField: "Content-Length") ?? "") ?? -1
         guard head.statusCode == 200, size == data.count else { throw NASError.incomplete }
     }
 
-    private func request(_ method: String, path: String, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
-        guard var base = URL(string: settings.baseURL.trimmingCharacters(in: .whitespaces)) else { throw NASError.badURL }
-        if !base.path.hasSuffix("/") { base.appendPathComponent("") }
-        guard let url = URL(string: path, relativeTo: base) else { throw NASError.badURL }
+    private func request(_ method: String, path: String, body: Data? = nil,
+                         dest: Destination? = nil) async throws -> (Data, HTTPURLResponse) {
+        let d = try dest ?? destination()
+        guard let url = URL(string: path, relativeTo: d.base) else { throw NASError.badURL }
         var req = URLRequest(url: url, timeoutInterval: 60)
         req.httpMethod = method
         req.httpBody = body
-        let cred = Data("\(settings.username):\(password() ?? "")".utf8).base64EncodedString()
-        req.setValue("Basic \(cred)", forHTTPHeaderField: "Authorization")
+        req.setValue(d.auth, forHTTPHeaderField: "Authorization")
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw NASError.badURL }
         if http.statusCode == 401 { throw NASError.auth }

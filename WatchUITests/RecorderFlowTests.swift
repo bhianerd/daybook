@@ -54,6 +54,10 @@ final class RecorderFlowTests: XCTestCase {
         // 4 steps x 4 s, plus slack: the run button comes back when it's done.
         XCTAssertTrue(run.waitForExistence(timeout: 45), "the test should finish by itself")
         attachScreenshot(app, name: "auto test finished")
+        // Only a run that went through every step says it finished (stopping early doesn't).
+        let message = app.descendants(matching: .any)["testResult"]
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "should show the result")
+        XCTAssertTrue(message.label.hasPrefix("Battery test finished"), "got: \(message.label)")
     }
 
     /// Inside the recording hours, opening the app starts recording with no tap.

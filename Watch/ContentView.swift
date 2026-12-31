@@ -13,10 +13,11 @@ struct ContentView: View {
                     RecordButton()
                     StatusLine()
                     if let m = c.lastMessage {
-                        Label(m, systemImage: "exclamationmark.triangle.fill")
+                        Label(m, systemImage: c.lastMessageWarns ? "exclamationmark.triangle.fill" : "checkmark.circle")
                             .font(Theme.body())
-                            .foregroundStyle(Theme.warning)
+                            .foregroundStyle(c.lastMessageWarns ? Theme.warning : .secondary)
                             .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("lastMessage")
                     }
                     Stats()
                     Button(action: c.keepThisConversation) {
@@ -213,6 +214,10 @@ private struct TestView: View {
                     }
                     .tint(Theme.paused)
                     .accessibilityIdentifier("runAutoTest")
+                    if let m = c.lastMessage, m.hasPrefix("Battery test") {
+                        Text(m).font(Theme.body(.caption2)).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("testResult")
+                    }
                     Text("Runs steps B to E by itself, about 35 minutes each (about 2 hours 20 minutes), then stops and tells you. Keep the watch off the charger and on your wrist. If Low Power Mode is on, the whole run counts as a Low Power run.")
                         .font(Theme.body(.caption2)).foregroundStyle(.secondary)
                 }
@@ -227,6 +232,7 @@ private struct TestView: View {
                             Text(s.rawValue).font(.footnote)
                         }
                     }
+                    .disabled(c.autoTest != nil)  // the running test owns the step
                 }
                 if c.autoTest == nil, let s = c.step, s.expectsLowPower != c.lowPower {
                     Text(s.expectsLowPower ? "Turn Low Power Mode on in Control Center for this step."
@@ -249,19 +255,26 @@ private struct SettingsView: View {
 
     var body: some View {
         Form {
+            if c.autoTest != nil {
+                Text("The battery test is running, so these settings are locked until it ends.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             Picker("Save", selection: $c.settings.mode) {
                 Text("Speech only").tag(RecorderSettings.Mode.speech)
                 Text("All audio").tag(RecorderSettings.Mode.all)
             }
+            .disabled(c.autoTest != nil)
             Picker("Engine", selection: $c.settings.engine) {
                 Text("Engine (default)").tag(RecorderSettings.Engine.engine)
                 Text("System recorder").tag(RecorderSettings.Engine.recorder)
             }
+            .disabled(c.autoTest != nil)
             Picker("Write every", selection: $c.settings.batchSeconds) {
                 ForEach(RecorderSettings.batchChoices, id: \.self) { s in
                     Text("\(Int(s)) s").tag(s)
                 }
             }
+            .disabled(c.autoTest != nil)
             Section {
                 Toggle("Record on a schedule", isOn: $c.hours.enabled)
                     .accessibilityIdentifier("hoursToggle")

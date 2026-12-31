@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 (build 9)
+
+What to Test: Fixes from code review. After the battery test, normal recording goes back to your usual setting (stopping during the first two steps could leave it saving nothing). Settings are locked while the test runs. Confirmations no longer look like warnings. On the iPhone, connecting to the NAS now shows the PC's code and waits for you to tap The codes match before anything uploads, and changing the NAS address asks you to connect again. Uploads stop if you unplug the iPhone. Kept conversations stay protected on the watch until their audio has reached the iPhone.
+
 ## 0.8.0 (build 8)
 
 What to Test: Open Daybook on your iPhone. It asks once for everything it uses: location (choose Always), calendar, Health (workouts) and photos. Say yes to each. The Day context section then shows the last day it saved. Your day log gets your calendar events, workouts and the times you took photos (never the photos themselves), locked to your PC's key with the audio.
