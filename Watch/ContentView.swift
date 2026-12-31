@@ -4,50 +4,89 @@ import WatchKit
 struct ContentView: View {
     @EnvironmentObject private var c: RecorderController
 
+    private var recording: Bool { c.status == .recording }
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     RecordButton()
                     StatusLine()
                     if let m = c.lastMessage {
-                        Text(m).font(.footnote).foregroundStyle(.yellow).multilineTextAlignment(.center)
+                        Label(m, systemImage: "exclamationmark.triangle.fill")
+                            .font(Theme.body())
+                            .foregroundStyle(Theme.warning)
+                            .multilineTextAlignment(.center)
                     }
                     Stats()
-                    NavigationLink("Battery test") { TestView() }
-                    NavigationLink("Settings") { SettingsView() }
-                    NavigationLink("Delete") { DeleteView() }
-                    Text("Tell people you're recording. In California, everyone in a private conversation has to agree.")
-                        .font(.footnote)
+                    VStack(spacing: 6) {
+                        NavigationLink { TestView() } label: { MenuRow(title: "Battery test", symbol: "battery.75percent", tint: Theme.paused) }
+                        NavigationLink { SettingsView() } label: { MenuRow(title: "Settings", symbol: "slider.horizontal.3", tint: .blue) }
+                        NavigationLink { DeleteView() } label: { MenuRow(title: "Delete", symbol: "trash.fill", tint: Theme.recording) }
+                    }
+                    Label("Tell people you're recording. In California, everyone in a private conversation has to agree.",
+                          systemImage: "person.2.wave.2")
+                        .font(Theme.body(.caption2))
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                        .multilineTextAlignment(.leading)
+                        .padding(.top, 4)
                 }
                 .padding(.horizontal, 4)
             }
             .navigationTitle("Daybook")
+            .containerBackground(Theme.tint(recording: recording).gradient, for: .navigation)
         }
     }
 }
 
-/// The big Start / Pause button. Red while recording.
+/// One row of the menu: a tinted round icon and a title, like Apple's own watch apps.
+private struct MenuRow: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(tint.gradient, in: Circle())
+            Text(title).font(Theme.body(.body))
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
+        }
+    }
+}
+
+/// The big Start / Pause button: coral while recording, mint while paused.
 private struct RecordButton: View {
     @EnvironmentObject private var c: RecorderController
 
     var body: some View {
         let recording = c.status == .recording
+        let tint = Theme.tint(recording: recording)
         Button(action: c.toggle) {
             ZStack {
-                Circle().fill(recording ? Color.red : Color.green.opacity(0.85))
-                VStack(spacing: 2) {
-                    Image(systemName: recording ? "pause.fill" : "mic.fill").font(.title2)
+                Circle()
+                    .stroke(tint.opacity(0.35), lineWidth: 6)
+                Circle()
+                    .fill(tint.gradient)
+                    .padding(9)
+                    .shadow(color: tint.opacity(0.6), radius: recording ? 10 : 4)
+                VStack(spacing: 3) {
+                    Image(systemName: recording ? "pause.fill" : "mic.fill")
+                        .font(.system(size: 26, weight: .bold))
+                        .contentTransition(.symbolEffect(.replace))
                     Text(recording ? "Pause" : (c.status == .interrupted ? "Resume" : "Start"))
-                        .font(.headline)
+                        .font(Theme.title(.headline))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(recording ? .white : .black)
             }
-            .frame(width: 96, height: 96)
+            .frame(width: 108, height: 108)
         }
         .buttonStyle(.plain)
+        .sensoryFeedback(.impact, trigger: recording)
         .accessibilityIdentifier("recordButton")
         .accessibilityLabel(recording ? "Pause recording" : "Start recording")
     }
@@ -67,41 +106,63 @@ private struct StatusLine: View {
     }
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 3) {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(c.status == .recording ? Color.red : Color.gray)
-                    .frame(width: 10, height: 10)
+                if c.status == .recording {
+                    Image(systemName: "waveform")
+                        .foregroundStyle(Theme.recording)
+                        .symbolEffect(.variableColor.iterative, isActive: c.hearingSpeech)
+                }
                 Text(c.status == .recording ? "REC" : c.status.label)
-                    .font(.headline)
+                    .font(Theme.title(.headline))
                     .accessibilityIdentifier("statusLabel")
                 if c.status == .recording, let start = c.startedAt {
-                    Text(start, style: .timer).font(.headline.monospacedDigit())
+                    Text(start, style: .timer).font(Theme.title(.headline).monospacedDigit())
                 }
             }
             if c.status == .recording {
                 Text(modeLine)
-                    .font(.footnote)
+                    .font(Theme.body())
                     .foregroundStyle(.secondary)
             }
             if case .failed(let why) = c.status {
-                Text(why).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center)
+                Text(why).font(Theme.body()).foregroundStyle(Theme.recording).multilineTextAlignment(.center)
             }
         }
     }
 }
 
+/// Battery and saved chunks as two small capsules.
 private struct Stats: View {
     @EnvironmentObject private var c: RecorderController
 
     var body: some View {
-        VStack(spacing: 2) {
+        HStack(spacing: 6) {
             if let b = c.battery {
-                Text("Battery \(Int((b * 100).rounded()))%\(c.lowPower ? " · Low Power" : "")")
+                Pill(symbol: c.lowPower ? "battery.25percent" : "battery.100percent",
+                     text: "\(Int((b * 100).rounded()))%\(c.lowPower ? " LP" : "")",
+                     tint: c.lowPower ? Theme.warning : Theme.paused)
             }
-            Text("Chunks: \(c.chunkCount)").accessibilityIdentifier("chunkCount")
+            Pill(symbol: "square.stack.fill", text: "\(c.chunkCount)", tint: .blue)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("chunkCount")
+                .accessibilityLabel("Chunks: \(c.chunkCount)")
         }
-        .font(.footnote)
+    }
+}
+
+private struct Pill: View {
+    let symbol: String
+    let text: String
+    let tint: Color
+
+    var body: some View {
+        Label(text, systemImage: symbol)
+            .font(Theme.body(.caption).weight(.medium).monospacedDigit())
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.18), in: Capsule())
     }
 }
 

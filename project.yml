@@ -7,8 +7,8 @@ options:
     watchOS: "10.0"
 settings:
   base:
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: KDH8H294B2
     CODE_SIGN_STYLE: Automatic
@@ -42,7 +42,10 @@ targets:
     platform: watchOS
     sources:
       - path: Watch
+      - path: Shared
       - path: Core/Sources/DaybookCore
+    entitlements:
+      path: Watch/DaybookWatch.entitlements
     info:
       path: Watch/Info.plist
       properties:
@@ -60,6 +63,28 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.abhikamboji.daybook.watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: DaybookWidget
+  DaybookWidget:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: Widget
+      - path: Shared
+    entitlements:
+      path: Widget/DaybookWidget.entitlements
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Daybook
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abhikamboji.daybook.watchkitapp.widget
+        SKIP_INSTALL: YES
   DaybookWatchUITests:
     type: bundle.ui-testing
     platform: watchOS

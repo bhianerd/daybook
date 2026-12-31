@@ -10,7 +10,7 @@ final class RecorderFlowTests: XCTestCase {
 
         let button = app.buttons["recordButton"]
         XCTAssertTrue(button.waitForExistence(timeout: 15))
-        let chunks = app.staticTexts["chunkCount"]
+        let chunks = app.descendants(matching: .any)["chunkCount"]
         XCTAssertTrue(chunks.waitForExistence(timeout: 5))
         let before = Int(chunks.label.replacingOccurrences(of: "Chunks: ", with: "")) ?? 0
 

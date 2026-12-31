@@ -41,3 +41,18 @@ deleted after 30 days.
 ### Watch app inside an iPhone app
 Phase 4 needs iPhone screens, so the watch app ships inside a small iPhone app from the start
 (bundle `com.abhikamboji.daybook`, watch `...daybook.watchkitapp`), and can still run on its own.
+
+## Watch face widget shares state through the keychain, not an App Group (Dec 31, 2026)
+The widget runs in its own process and needs to know whether Daybook is recording and since when.
+An App Group would need an identifier registered on the Apple developer site, which Apple's API can't do.
+Every provisioning profile already allows keychain groups under the team prefix (KDH8H294B2.*), so the app
+and widget share one tiny keychain item instead. The app reloads the widget only when recording starts or
+stops; the timer counts on its own, and a heartbeat every 5 minutes lets the widget say "Check Daybook" if
+the app was closed while recording. That keeps its battery cost near zero.
+
+## Look: Apple's watchOS design language, no third-party kit (Dec 31, 2026)
+Abs asked for a popular design system. The big ones on GitHub (Material, shadcn, Kiwi's Orbit, IBM Carbon)
+target the web, Android or iPhone and don't fit a 44 mm screen. The best-looking watch apps follow Apple's
+own watchOS design: SF Pro Rounded, SF Symbols, full-screen tinted backgrounds (containerBackground) and
+round tinted icons, as in jordansinger/SwiftUI-Kit's watchOS samples. Daybook uses that with one accent per
+state (Shared/Theme.swift), so it looks native and stays cheap to draw.

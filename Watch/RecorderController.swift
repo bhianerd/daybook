@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import UserNotifications
 import WatchKit
+import WidgetKit
 
 /// Runs a recording: the audio session, the capture, the speech gate, batching,
 /// interruptions and the battery log. The screen reads its published state.
@@ -26,8 +27,8 @@ final class RecorderController: ObservableObject {
 
     static let shared = RecorderController()
 
-    @Published private(set) var status: Status = .idle
-    @Published private(set) var startedAt: Date?
+    @Published private(set) var status: Status = .idle { didSet { publishWidgetStatus() } }
+    @Published private(set) var startedAt: Date? { didSet { publishWidgetStatus() } }
     @Published private(set) var chunkCount = 0
     @Published private(set) var hearingSpeech = false
     @Published private(set) var battery: Float?
@@ -286,6 +287,7 @@ final class RecorderController: ObservableObject {
     func becameActive() {
         log.add(LogEvent(kind: .phase, detail: "active"))
         readBattery()
+        publishWidgetStatus()  // clears a "recording" left behind if the app was closed
         if status == .interrupted { start(reason: "auto on open") }
         refreshReport()
     }
@@ -325,6 +327,18 @@ final class RecorderController: ObservableObject {
 
     var onCharger: Bool { ["charging", "full"].contains(batterySnapshot().power) }
 
+    private var lastShared: SharedStatus?
+
+    /// Tells the watch face widget what's going on. It reloads the widget only when
+    /// recording starts, stops or restarts; a plain heartbeat just updates the saved time.
+    private func publishWidgetStatus() {
+        let now = SharedStatus(recording: status == .recording, since: status == .recording ? startedAt : nil, heartbeat: Date())
+        let changed = lastShared?.recording != now.recording || lastShared?.since != now.since
+        now.save()
+        lastShared = now
+        if changed { WidgetCenter.shared.reloadAllTimelines() }
+    }
+
     private func startBatteryTimer() {
         stopBatteryTimer()
         let t = DispatchSource.makeTimerSource(queue: .main)
@@ -342,6 +356,7 @@ final class RecorderController: ObservableObject {
     }
 
     private func batteryTick() {
+        publishWidgetStatus()  // heartbeat, so the widget can tell a closed app from a running one
         let b = batterySnapshot()
         battery = b.level
         lowPower = b.lowPower
