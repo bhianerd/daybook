@@ -56,14 +56,16 @@ final class ChunkStore {
     }
 
     /// Encodes and writes one batch. Calls back with the file's size, or an error.
-    /// `handedOff` is when the batch left the recorder: a deletion made after that,
-    /// covering the batch's time, drops it (`WriteError.deleted`) instead of saving it.
+    /// A batch that overlaps a deleted stretch is dropped (`WriteError.deleted`) instead of saved.
+    /// `handedOff` is kept for the log only.
     func write(_ batch: AudioWindow, bitRate: Int, handedOff: Date,
                completion: @escaping (Result<(URL, Int), Error>) -> Void) {
         let final = newChunkURL(start: batch.start)
         let end = batch.start.addingTimeInterval(batch.duration)
         writeQueue.async {
-            let deleted = { self.deletions.contains { $0.at >= handedOff && end > $0.from } }
+            // Dropped if it holds any audio from a deleted stretch (from...at), whenever it was
+            // handed off: samples still buffered in the capture at delete time count too.
+            let deleted = { self.deletions.contains { $0.at > batch.start && end > $0.from } }
             guard !deleted() else { completion(.failure(WriteError.deleted)); return }
             let temp = self.chunksDir.appendingPathComponent("tmp-" + final.lastPathComponent)
             do {

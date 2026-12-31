@@ -118,7 +118,7 @@ final class RecorderController: ObservableObject {
             try activateSession()
             try beginCapture()
             status = .recording
-            lastMessage = nil
+            if !notSaving { lastMessage = nil }  // keep a save-failure warning until a save works
             if !resuming || startedAt == nil { startedAt = Date() }
             let b = batterySnapshot()
             if resuming {
@@ -393,7 +393,11 @@ final class RecorderController: ObservableObject {
         // Mode and engine take effect at once while recording.
         if status == .recording {
             endCapture(keepPending: true)
-            do { try beginCapture() } catch { status = .failed(error.localizedDescription) }
+            do { try beginCapture() } catch {
+                status = .failed(error.localizedDescription)
+                log.add(LogEvent(kind: .captureStopped, battery: batterySnapshot().level,
+                                 detail: "restart after settings change failed: \(error.localizedDescription)"))
+            }
         }
     }
 
