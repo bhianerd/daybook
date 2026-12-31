@@ -191,4 +191,20 @@ final class LogAndReportTests: XCTestCase {
         // Two runs (0-10 and 30-60 minutes) at 12% an hour; the stopped stretch isn't counted.
         XCTAssertEqual(r.steps.first?.perHour ?? 0, 12, accuracy: 0.5)
     }
+
+    func testFailedRestartAfterSettingsChangeStopsTheClock() {
+        // What the watch logs when a settings change restarts capture and the restart fails.
+        let events = [
+            LogEvent(t: at(0), kind: .start, battery: 1.0, power: "unplugged", lowPower: false, mode: "speech"),
+            LogEvent(t: at(5), kind: .battery, battery: 0.99, power: "unplugged", lowPower: false),
+            LogEvent(t: at(10), kind: .settings, mode: "all", detail: nil),
+            LogEvent(t: at(10), kind: .captureStopped, detail: "restart after settings change failed: busy"),
+            LogEvent(t: at(30), kind: .battery, battery: 0.98, power: "unplugged", lowPower: false),
+            LogEvent(t: at(60), kind: .battery, battery: 0.97, power: "unplugged", lowPower: false),
+        ]
+        let r = BatteryReport(events: events)
+        XCTAssertEqual(r.recordingHours, 10.0 / 60, accuracy: 1e-6)
+        // Readings after the failed restart aren't counted as recording drain.
+        XCTAssertEqual(r.steps.reduce(0) { $0 + $1.hours }, 5.0 / 60, accuracy: 1e-6)
+    }
 }
