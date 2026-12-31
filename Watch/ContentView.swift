@@ -133,9 +133,9 @@ private struct StatusLine: View {
                     .foregroundStyle(.secondary)
             }
             if c.notSaving {
-                Text("Not saving audio. Check the message above.")
-                    .font(.footnote)
-                    .foregroundStyle(.yellow)
+                Label("Not saving audio right now", systemImage: "exclamationmark.triangle.fill")
+                    .font(Theme.body())
+                    .foregroundStyle(Theme.warning)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("notSavingLabel")
             }
