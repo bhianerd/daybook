@@ -436,6 +436,20 @@ final class RecorderController: ObservableObject {
         lastMessage = "Deleted all audio on the watch."
     }
 
+    /// "Keep this conversation": marks 15 minutes before and after now so the PC keeps
+    /// those recordings past its 30-day delete. Works whether or not it's recording.
+    func keepThisConversation() {
+        let now = Date()
+        do {
+            try store.writeKeepMark(from: now.addingTimeInterval(-15 * 60), to: now.addingTimeInterval(15 * 60), now: now)
+            log.add(LogEvent(kind: .note, detail: "keep mark: 15 minutes either side"))
+            lastMessage = "Keeping 15 minutes before and after now. It won't be deleted after 30 days."
+            WKInterfaceDevice.current().play(.success)
+        } catch {
+            lastMessage = "Couldn't save the keep mark: \(error.localizedDescription)"
+        }
+    }
+
     func refreshReport() {
         report = BatteryReport(events: log.events())
     }

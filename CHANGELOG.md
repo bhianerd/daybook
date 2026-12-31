@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0 (build 3)
+
+What to Test: Tap Keep this conversation on the main screen during a talk you want to save. It marks 15 minutes before and after, and your PC keeps those recordings past the 30-day delete; the mark goes to your iPhone with the audio when the watch charges. Battery numbers no longer count time when a call or Siri had stopped the mic, a failed save now shows on screen, and Delete removes audio that was still being written.
+
 ## 0.2.0 (build 2)
 
 What to Test: Add the Daybook widget to a watch face or the Smart Stack (touch and hold the face, Edit, then Complications). It shows Recording with a running timer, or Paused. Start and pause in the app and check the widget follows within a few seconds. The app also has a new look: coral while recording, mint while paused.

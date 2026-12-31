@@ -19,6 +19,13 @@ struct ContentView: View {
                             .multilineTextAlignment(.center)
                     }
                     Stats()
+                    Button(action: c.keepThisConversation) {
+                        Label("Keep this conversation", systemImage: "bookmark.fill")
+                            .font(Theme.body(.footnote).weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .tint(Theme.warning)
+                    .accessibilityIdentifier("keepButton")
                     VStack(spacing: 6) {
                         NavigationLink { TestView() } label: { MenuRow(title: "Battery test", symbol: "battery.75percent", tint: Theme.paused) }
                         NavigationLink { SettingsView() } label: { MenuRow(title: "Settings", symbol: "slider.horizontal.3", tint: .blue) }

@@ -92,6 +92,15 @@ extension PhoneInbox: WCSessionDelegate {
                 // No confirmation: the watch keeps the chunk and sends it again next time.
                 NSLog("Daybook: couldn't save \(name): \(error.localizedDescription)")
             }
+        } else if kind == "keep", let name = file.metadata?["name"] as? String,
+                  name.range(of: #"^keep-\d{8}T\d{6}Z\.json$"#, options: .regularExpression) != nil {
+            // A "keep this conversation" mark: it travels with the audio to the PC.
+            do {
+                try Self.save(file.fileURL, to: audioDir.appendingPathComponent(name))
+                session.transferUserInfo(["saved": [name]])
+            } catch {
+                NSLog("Daybook: couldn't save \(name): \(error.localizedDescription)")
+            }
         } else if kind == "log" {
             try? Self.save(file.fileURL, to: logURL)
         }

@@ -29,6 +29,10 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
                 session.transferFile(store.url(for: name), metadata: ["kind": "chunk", "name": name])
                 sent += 1
             }
+            for name in store.keepNames() where !self.inFlight.contains(name) {
+                self.inFlight.insert(name)
+                session.transferFile(store.keepURL(for: name), metadata: ["kind": "keep", "name": name])
+            }
             // The log is small: send a fresh copy each time.
             let copy = FileManager.default.temporaryDirectory.appendingPathComponent("test-log-\(Int(Date().timeIntervalSince1970)).jsonl")
             if (try? FileManager.default.copyItem(at: EventLog.shared.fileURL, to: copy)) != nil {
@@ -43,7 +47,7 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
     func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
         let meta = fileTransfer.file.metadata ?? [:]
         queue.async {
-            if meta["kind"] as? String == "chunk", let name = meta["name"] as? String {
+            if ["chunk", "keep"].contains(meta["kind"] as? String), let name = meta["name"] as? String {
                 // Free to send again next time unless the iPhone confirms it saved it.
                 self.inFlight.remove(name)
             } else {
@@ -59,8 +63,10 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         guard let saved = userInfo["saved"] as? [String] else { return }
         let names = saved.filter { ChunkName.parse($0) != nil }
+        let keeps = saved.filter(ChunkStore.isKeepName)
         queue.async {
             ChunkStore.shared.delete(names)
+            ChunkStore.shared.deleteKeeps(keeps)
             EventLog.shared.add(LogEvent(kind: .sync, detail: "iPhone saved \(names.count) chunks"))
         }
     }
