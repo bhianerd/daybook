@@ -162,8 +162,33 @@ final class LogAndReportTests: XCTestCase {
         XCTAssertEqual(r.gaps, 1)
         XCTAssertEqual(r.interruptions, 1)
         XCTAssertEqual(r.resumesFailed, 1)
-        XCTAssertEqual(r.recordingHours, 130.0 / 60, accuracy: 1e-6)
+        XCTAssertEqual(r.recordingHours, 90.0 / 60, accuracy: 1e-6)  // the mic stopped at the interruption
         XCTAssertTrue(r.summary.contains("10.0% an hour"))
         XCTAssertEqual(TestStep.allCases.map(\.mode), [.listen, .gateOnly, .all, .speech, .speech])
+    }
+
+    func testStoppedMicDoesNotCountAsRecording() {
+        var events: [LogEvent] = [LogEvent(t: at(0), kind: .start, battery: 1.0, power: "unplugged", lowPower: false, mode: "all")]
+        // 1% every 5 minutes while the mic runs; readings keep coming while it's stopped.
+        var level: Float = 1.0
+        for m in stride(from: 5.0, through: 60, by: 5) {
+            let micOn = m <= 10 || m >= 30
+            if micOn { level -= 0.01 }
+            events.append(LogEvent(t: at(m), kind: .battery, battery: level, power: "unplugged", lowPower: false))
+        }
+        events += [
+            LogEvent(t: at(10), kind: .captureStopped, detail: "a call or Siri"),
+            // A recorder file rotation while stopped changes nothing.
+            LogEvent(t: at(20), kind: .resumeAttempt, ok: false, detail: "auto after interruption: busy"),
+            LogEvent(t: at(30), kind: .resumeAttempt, ok: true, detail: "auto on open"),
+            LogEvent(t: at(45), kind: .resumeAttempt, ok: true, detail: "recorder new file"),
+            LogEvent(t: at(60), kind: .pause),
+        ]
+        let r = BatteryReport(events: events)
+        XCTAssertEqual(r.recordingHours, 40.0 / 60, accuracy: 1e-6)
+        XCTAssertEqual(r.resumesOK, 2)
+        XCTAssertEqual(r.resumesFailed, 1)
+        // Two runs (0-10 and 30-60 minutes) at 12% an hour; the stopped stretch isn't counted.
+        XCTAssertEqual(r.steps.first?.perHour ?? 0, 12, accuracy: 0.5)
     }
 }

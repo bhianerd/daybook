@@ -34,6 +34,8 @@ final class RecorderController: ObservableObject {
     @Published private(set) var lowPower = false
     @Published private(set) var report = BatteryReport()
     @Published private(set) var lastMessage: String?
+    /// True after a batch failed to save, until one saves again.
+    @Published private(set) var notSaving = false
     @Published var settings: RecorderSettings {
         didSet {
             guard settings != oldValue else { return }
@@ -169,7 +171,9 @@ final class RecorderController: ObservableObject {
     private func beginCapture() throws {
         let s = settings
         pipeline.configure(mode: s.mode, batchSeconds: s.batchSeconds)
-        if s.engine == .recorder && !synthetic {
+        // The system recorder always saves everything, so it only runs for "all audio".
+        // Speech-only and the no-save test steps use the engine, whatever is picked.
+        if s.engine == .recorder && s.mode == .all && !synthetic {
             let r = SystemRecorder(store: store)
             r.onRotate = { [weak self] url, seconds, ok, error in
                 Task { @MainActor in self?.recorderRotated(url: url, seconds: seconds, ok: ok, error: error) }
@@ -200,20 +204,44 @@ final class RecorderController: ObservableObject {
     // MARK: - Writing
 
     nonisolated private func write(_ batch: AudioWindow) {
+        // Noted before the hop to the main actor, so a delete that happens while this
+        // batch waits still drops it (ChunkStore checks it against deletions).
+        let handedOff = Date()
         Task { @MainActor in
             let bitRate = self.settings.bitRate
-            self.store.write(batch, bitRate: bitRate) { result in
+            self.store.write(batch, bitRate: bitRate, handedOff: handedOff) { result in
                 Task { @MainActor in
                     switch result {
                     case .success(let (_, bytes)):
                         self.log.add(LogEvent(kind: .chunk, seconds: batch.duration, bytes: bytes))
                         self.chunkCount += 1
+                        if self.notSaving {
+                            self.notSaving = false
+                            self.lastMessage = "Saving audio again."
+                        }
+                    case .failure(ChunkStore.WriteError.deleted):
+                        break
                     case .failure(let error):
                         self.log.add(LogEvent(kind: .writeFailed, detail: error.localizedDescription))
+                        self.writeFailed(error)
                     }
                 }
             }
         }
+    }
+
+    /// Audio couldn't be saved (storage full, encoder error). Say so on screen and once
+    /// as an alert, rather than showing REC while batches are lost.
+    private func writeFailed(_ error: Error) {
+        lastMessage = "Couldn't save audio: \(error.localizedDescription)"
+        guard !notSaving else { return }
+        notSaving = true
+        WKInterfaceDevice.current().play(.failure)
+        let content = UNMutableNotificationContent()
+        content.title = "Daybook can't save audio"
+        content.body = "It's still listening but nothing is being kept. Open Daybook to check."
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "notSaving", content: content, trigger: nil))
     }
 
     private func recorderRotated(url: URL?, seconds: Double, ok: Bool, error: String?) {
@@ -274,6 +302,7 @@ final class RecorderController: ObservableObject {
         guard status == .recording else { return }
         endCapture(keepPending: true)
         status = .interrupted
+        log.add(LogEvent(kind: .captureStopped, battery: batterySnapshot().level, detail: reason))
         WKInterfaceDevice.current().play(.retry)
         let content = UNMutableNotificationContent()
         content.title = "Daybook stopped recording"
@@ -371,8 +400,13 @@ final class RecorderController: ObservableObject {
     /// Deletes the last ten minutes: what's still in memory and any chunk that overlaps them.
     func deleteLastTenMinutes() {
         pipeline.finish(keep: false)
-        let names = RecentDeletion.files(store.chunkNames(), lastMinutes: 10, now: Date()) { self.store.duration(of: $0) }
-        store.delete(names)
+        recorder?.discardCurrentFile()
+        let now = Date()
+        // Picks the files and records the deletion in one step on the write queue, so a
+        // batch still waiting to be written that overlaps these 10 minutes is dropped too.
+        let names = store.deleteRecent(from: now.addingTimeInterval(-600), now: now) { names in
+            RecentDeletion.files(names, lastMinutes: 10, now: now) { self.store.duration(of: $0) }
+        }
         chunkCount = store.chunkNames().count
         log.add(LogEvent(kind: .note, detail: "deleted the last 10 minutes (\(names.count) chunks)"))
         lastMessage = "Deleted the last 10 minutes."
@@ -380,8 +414,9 @@ final class RecorderController: ObservableObject {
 
     func deleteEverything() {
         pipeline.finish(keep: false)
-        store.delete(store.chunkNames())
-        chunkCount = 0
+        recorder?.discardCurrentFile()
+        _ = store.deleteRecent(from: .distantPast, now: Date()) { $0 }
+        chunkCount = store.chunkNames().count
         log.add(LogEvent(kind: .note, detail: "deleted all audio on the watch"))
         lastMessage = "Deleted all audio on the watch."
     }

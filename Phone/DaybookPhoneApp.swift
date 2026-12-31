@@ -62,22 +62,38 @@ final class PhoneInbox: NSObject, ObservableObject {
     var hasLog: Bool { FileManager.default.fileExists(atPath: logURL.path) }
 }
 
+extension PhoneInbox {
+    /// Moves a received file into place. An existing copy is replaced only once the new
+    /// one is safely there, so a failed save never loses the copy already saved.
+    nonisolated static func save(_ source: URL, to dest: URL) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dest.path) {
+            _ = try fm.replaceItemAt(dest, withItemAt: source)
+        } else {
+            try fm.moveItem(at: source, to: dest)
+        }
+    }
+}
+
 extension PhoneInbox: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) { WCSession.default.activate() }
 
     nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
-        // The file is deleted when this returns, so move it now.
+        // The file is deleted when this returns, so move it now (synchronously).
         let kind = file.metadata?["kind"] as? String
-        let fm = FileManager.default
         if kind == "chunk", let name = file.metadata?["name"] as? String, ChunkName.parse(name) != nil {
-            let dest = audioDir.appendingPathComponent(name)
-            try? fm.removeItem(at: dest)
-            try? fm.moveItem(at: file.fileURL, to: dest)
+            do {
+                try Self.save(file.fileURL, to: audioDir.appendingPathComponent(name))
+                // Only now may the watch delete its copy.
+                session.transferUserInfo(["saved": [name]])
+            } catch {
+                // No confirmation: the watch keeps the chunk and sends it again next time.
+                NSLog("Daybook: couldn't save \(name): \(error.localizedDescription)")
+            }
         } else if kind == "log" {
-            try? fm.removeItem(at: logURL)
-            try? fm.moveItem(at: file.fileURL, to: logURL)
+            try? Self.save(file.fileURL, to: logURL)
         }
         Task { @MainActor in
             self.lastReceived = Date()
