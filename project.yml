@@ -7,8 +7,8 @@ options:
     watchOS: "10.0"
 settings:
   base:
-    MARKETING_VERSION: "0.6.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: "7"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: KDH8H294B2
     CODE_SIGN_STYLE: Automatic
@@ -32,6 +32,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [processing]
         BGTaskSchedulerPermittedIdentifiers: [com.abhikamboji.daybook.nasupload]
+        NSLocationWhenInUseUsageDescription: Daybook notes the places you spend time at, for context in your day log.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Daybook notes the places you spend time at, even when the app is closed, for context in your day log. Only your PC can read them.
         # Plain http only to Tailscale names (the tunnel itself is encrypted); https elsewhere.
         NSAppTransportSecurity:
           NSExceptionDomains:

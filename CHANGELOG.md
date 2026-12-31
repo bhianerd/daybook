@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 (build 7)
+
+What to Test: The iPhone app can now note the places you spend time at, for your day log. Open Daybook on the iPhone, allow location, and choose Always when iOS asks. Go somewhere for 15 minutes or more, then check the Places line in the app shows the last place. Places go to your NAS with the audio, locked to your PC's key, and your PC adds a Places section to the day's transcript.
+
 ## 0.6.0 (build 6)
 
 What to Test: Daybook now keeps recording hours, 8 AM to 11 PM to start (change them in Settings, Recording hours). At 8 AM the watch shows a Start Daybook reminder: tap it, or just open the app, and recording starts with no other tap. It stops by itself at 11 PM or when the watch goes on its charger (up to 5 minutes later). If you pause by hand, it stays off until the next day's hours. The battery test also works in Low Power Mode now: it labels the run as a Low Power run instead of asking you to turn it off.

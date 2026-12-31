@@ -145,6 +145,13 @@ final class NASUploader: ObservableObject {
                     try await put(sealed, path: "\(day)/\(name).dbk2")
                     try fm.removeItem(at: local)
                     sent += 1
+                } else if let arrived = PlaceFile.arrival(name) {
+                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: recipient)
+                    let day = dayFormat.string(from: arrived)
+                    try await makeFolder("places")
+                    try await makeFolder("places/\(day)")
+                    try await put(sealed, path: "places/\(day)/\(name).dbk2")
+                    try fm.removeItem(at: local)
                 } else if name.range(of: #"^keep-\d{8}T\d{6}Z\.json$"#, options: .regularExpression) != nil {
                     try await makeFolder("keeps")
                     try await put(try Data(contentsOf: local), path: "keeps/\(name)")

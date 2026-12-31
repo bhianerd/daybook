@@ -5,20 +5,24 @@ import WatchConnectivity
 struct DaybookPhoneApp: App {
     @StateObject private var inbox = PhoneInbox.shared
     @StateObject private var nas = NASUploader.shared
+    @StateObject private var places = PlaceLogger.shared
     @Environment(\.scenePhase) private var phase
 
     init() {
         // Has to be registered before launch finishes.
         NASUploader.registerBackgroundTask(folder: PhoneInbox.shared.audioDir)
+        // Set up at launch so a visit that relaunches the app in the background is caught.
+        PlaceLogger.shared.start(folder: PhoneInbox.shared.audioDir)
     }
 
     var body: some Scene {
         WindowGroup {
-            PhoneView().environmentObject(inbox).environmentObject(nas)
+            PhoneView().environmentObject(inbox).environmentObject(nas).environmentObject(places)
         }
         .onChange(of: phase) { _, newPhase in
             switch newPhase {
             case .active:
+                places.askIfNeeded()
                 Task { await nas.uploadAll(from: inbox.audioDir); inbox.refresh() }
             case .background:
                 NASUploader.scheduleBackgroundTask()
@@ -134,6 +138,7 @@ extension PhoneInbox: WCSessionDelegate {
 struct PhoneView: View {
     @EnvironmentObject private var inbox: PhoneInbox
     @EnvironmentObject private var nas: NASUploader
+    @EnvironmentObject private var places: PlaceLogger
     @State private var confirmDelete = false
 
     var body: some View {
@@ -155,6 +160,14 @@ struct PhoneView: View {
                         LabeledContent("Status", value: nas.isSetUp ? (nas.lastUpload.map { "Last sent \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Ready") : "Not set up")
                     }
                     Text(nas.status).font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    Toggle("Log places I visit", isOn: $places.enabled)
+                    Text(places.statusText).font(.footnote).foregroundStyle(.secondary)
+                } header: {
+                    Text("Places")
+                } footer: {
+                    Text("Where you spent time and for how long, for the day log. Locked to your PC's key with the audio, and deleted after 30 days like it.")
                 }
                 Section("Audio from the watch") {
                     Text("\(inbox.chunkCount) chunks, \(String(format: "%.1f", inbox.totalMB)) MB")

@@ -60,3 +60,7 @@ state (Shared/Theme.swift), so it looks native and stays cheap to draw.
 ## Recording hours instead of always on (0.6.0)
 
 Abs wants recording to follow when he wears the watch, not run forever. watchOS gives apps no public on-wrist signal, and an app can't start the microphone unless it's on screen. So: a daily window (default 8 AM to 11 PM) with a tap-to-start reminder at the start time; opening the app inside the window starts recording with no tap; recording stops by itself at the end of the window or when the watch goes on its charger (the one reliable "off the wrist" sign an app can see). Stops are checked with the 5-minute battery reading, and only on a change, so a recording started by hand outside the hours keeps going. A pause by hand holds until the next window. The decisions live in DaybookCore (RecordingHours, AutoRecording) with unit tests. The one-tap battery test labels the run as Low Power when Low Power Mode is on, instead of asking him to turn it off.
+
+## Places from the iPhone (0.7.0)
+
+For day-log context, the iPhone logs visits with Core Location's visit monitoring (low power, no continuous GPS) and names them with Apple's reverse geocoder. Each visit is a small JSON file sealed to the PC's key with the audio and uploaded to `places/<day>/` on the NAS; the PC pipeline adds a Places section and deletes place files after 30 days. Coordinates are rounded to about 10 m. Text messages aren't added here: his Notion journal already includes his iMessages, and the diary step builds on the journal.
