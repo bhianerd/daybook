@@ -33,7 +33,12 @@ go in `<DAYBOOK_HOME>/config.toml`, using the field names in `daybook/config.py`
 python -m daybook process <folder> [--start 2026-12-30T09:00-06:00] [--day 2026-12-30]
 python -m daybook whos-this list | name <id> <person> | mark-tv <id> | never-keep <id> [--forget-voice] | clip <id>
 python -m daybook people list | forget <person> [--drop-text]
-python -m daybook prune [--dry-run]       # Who's this? after 7 days, raw audio after 30 days
+python -m daybook import <folder>          # encrypt recordings into the vault, delete the plain copies
+python -m daybook process --vault-day 2026-12-30   # process a day straight from the vault
+python -m daybook keep --day 2026-12-30    # or --from/--to, or --file: keep past the 30 days
+python -m daybook unkeep --from ... --to ...
+python -m daybook vault                    # what's stored, what's kept, what expires next
+python -m daybook prune [--dry-run]       # Who's this? after 7 days, raw audio after 30 days (kept stays)
 python -m daybook doctor [--full]
 ```
 
@@ -50,7 +55,13 @@ python -m daybook doctor [--full]
   recordings of that voice are dropped too (`--forget-voice` discards that as well).
 - **people forget** deletes the person's voiceprint and removes their name from transcripts
   (`--drop-text` deletes their lines too).
-- **prune** only deletes audio under `<DAYBOOK_HOME>/audio` (or `audio_dir`), never elsewhere.
+- **prune** only deletes audio under `<DAYBOOK_HOME>/audio` (or `audio_dir`) and the vault, never elsewhere,
+  and never a recording marked keep.
+- **Raw audio is encrypted** in `<DAYBOOK_HOME>/vault` (AES-256-GCM). The key in `keys/audio.key` is
+  wrapped with Windows DPAPI, so it only opens for your Windows account on this PC. Processing decrypts into
+  a temporary folder that is deleted right after. Keep `keys/` out of any backup that leaves the PC.
+- **Keep marks** come from `daybook keep` or the watch's "Keep this conversation" button (15 minutes either
+  side), which arrives as a small `keep-*.json` file next to the audio.
 
 ## Transcript format
 

@@ -26,8 +26,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    pr = sub.add_parser("process", help="transcribe and label one day's folder of audio")
-    pr.add_argument("folder", type=Path)
+    im = sub.add_parser("import", help="encrypt a folder of recordings into the vault (and delete the plain copies)")
+    im.add_argument("folder", type=Path)
+    im.add_argument("--keep-source", action="store_true", help="leave the plain files where they are")
+
+    kp = sub.add_parser("keep", help="keep recordings past the 30-day delete")
+    kp.add_argument("--from", dest="start", type=_parse_start, help="start of the time to keep (ISO 8601)")
+    kp.add_argument("--to", dest="end", type=_parse_start, help="end of the time to keep (ISO 8601)")
+    kp.add_argument("--day", help="keep a whole day, YYYY-MM-DD")
+    kp.add_argument("--file", help="keep one recording by file name")
+    kp.add_argument("--note", default="")
+    uk = sub.add_parser("unkeep", help="let kept recordings in a time range expire again")
+    uk.add_argument("--from", dest="start", type=_parse_start, required=True)
+    uk.add_argument("--to", dest="end", type=_parse_start, required=True)
+    sub.add_parser("vault", help="what's in the encrypted vault, and what's kept")
+
+    pr = sub.add_parser("process", help="transcribe and label one day's audio")
+    pr.add_argument("folder", type=Path, nargs="?", help="a folder of plain audio (omit with --vault-day)")
+    pr.add_argument("--vault-day", help="process this day (YYYY-MM-DD) from the encrypted vault")
     pr.add_argument("--start", type=_parse_start,
                     help="start time of the first file (ISO 8601); files are then laid end to end")
     pr.add_argument("--day", help="day label YYYY-MM-DD (default: local date of the first file)")
@@ -62,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     dr = sub.add_parser("doctor", help="check ffmpeg, GPU, models and token")
     dr.add_argument("--full", action="store_true", help="also load whisper tiny and the pyannote model")
 
-    pn = sub.add_parser("prune", help="expire ignored Who's this? items and old raw audio")
+    pn = sub.add_parser("prune", help="expire ignored Who's this? items and raw audio older than 30 days (except kept)")
     pn.add_argument("--dry-run", action="store_true")
     return p
 
@@ -84,12 +100,30 @@ def main(argv: list[str] | None = None) -> int:
                           ("device", "device"), ("language", "language")):
             if getattr(args, opt):
                 setattr(cfg, attr, getattr(args, opt))
-        out = process_day(args.folder, cfg, start_override=args.start, day=args.day)
+        if args.vault_day:
+            from .vault import Vault
+
+            vault = Vault(cfg.home, cfg.raw_audio_days)
+            entries = vault.day_entries(args.vault_day)
+            if not entries:
+                print(f"Nothing in the vault for {args.vault_day}.", file=sys.stderr)
+                return 1
+            # Decrypted only into a temporary folder that's deleted when processing ends.
+            with vault.opened(entries) as folder:
+                out = process_day(folder, cfg, start_override=args.start, day=args.day or args.vault_day)
+        elif args.folder:
+            out = process_day(args.folder, cfg, start_override=args.start, day=args.day)
+        else:
+            print("Give a folder or --vault-day.", file=sys.stderr)
+            return 2
         data = json.loads(out.read_text(encoding="utf-8"))
         unknown = sum(1 for s in data["speakers"].values() if s["status"] == "unknown")
         print(f"Wrote {out} and {out.with_suffix('.md').name}: {len(data['segments'])} segments, "
               f"{len(data['speakers'])} speakers ({unknown} unknown)")
         return 0
+
+    if args.cmd in ("import", "keep", "unkeep", "vault"):
+        return _vault_command(args, cfg)
 
     from .actions import Daybook
 
@@ -124,10 +158,21 @@ def main(argv: list[str] | None = None) -> int:
             item = db._require(args.id)
             outdir = cfg.home / "whos_this" / "clips"
             outdir.mkdir(parents=True, exist_ok=True)
+            from .vault import Vault
+
+            vault = Vault(cfg.home, cfg.raw_audio_days)
             for n, s in enumerate(item["samples"], 1):
                 out = outdir / f"{args.id}-{n}.wav"
-                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", str(s["start"]),
-                                "-to", str(s["end"]), "-i", s["path"], "-ac", "1", str(out)], check=True)
+                src = Path(s["path"])
+                entry = None if src.exists() else vault.find(src.name)
+                if not src.exists() and entry is None:
+                    print(f"{src.name} is no longer kept (raw audio is deleted after {cfg.raw_audio_days} days).")
+                    continue
+                if entry is None:
+                    _clip(src, s, out)
+                else:
+                    with vault.opened([entry]) as folder:
+                        _clip(folder / entry.name, s, out)
                 print(out)
         return 0
 
@@ -153,9 +198,59 @@ def main(argv: list[str] | None = None) -> int:
         report = db.prune(dry_run=args.dry_run)
         verb = "Would delete" if args.dry_run else "Deleted"
         print(f"{verb} {len(report['whos_this_expired'])} Who's this? item(s) and "
-              f"{len(report['audio_deleted'])} audio file(s) older than {cfg.raw_audio_days} days.")
+              f"{len(report['audio_deleted'])} audio file(s) older than {cfg.raw_audio_days} days"
+              f" ({report.get('kept', 0)} kept file(s) left alone).")
         return 0
     return 2
+
+
+def _clip(src: Path, s: dict, out: Path) -> None:
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", str(s["start"]),
+                    "-to", str(s["end"]), "-i", str(src), "-ac", "1", str(out)], check=True)
+
+
+def _vault_command(args, cfg) -> int:
+    from datetime import timedelta
+
+    from .vault import Vault, import_folder
+
+    vault = Vault(cfg.home, cfg.raw_audio_days)
+    if args.cmd == "import":
+        r = import_folder(vault, args.folder, keep_source=args.keep_source)
+        tail = "" if args.keep_source else " The plain copies were deleted."
+        print(f"Encrypted {len(r['imported'])} recording(s) into the vault and added {r['keep_marks']} keep mark(s)."
+              + (f" Skipped {len(r['skipped'])}." if r["skipped"] else "") + tail)
+        return 0
+    if args.cmd == "keep":
+        if args.file:
+            vault.keep_file(args.file)
+            print(f"Keeping {args.file} past the {cfg.raw_audio_days}-day delete.")
+            return 0
+        if args.day:
+            start = _parse_start(args.day + "T00:00:00")
+            end = start + timedelta(days=1)
+        elif args.start and args.end:
+            start, end = args.start, args.end
+        else:
+            print("Give --file, --day, or --from and --to.", file=sys.stderr)
+            return 2
+        vault.add_keep_window(start, end, note=args.note)
+        print(f"Keeping recordings from {start:%Y-%m-%d %H:%M} to {end:%Y-%m-%d %H:%M} past the "
+              f"{cfg.raw_audio_days}-day delete.")
+        return 0
+    if args.cmd == "unkeep":
+        n = vault.unkeep(args.start, args.end)
+        print(f"Removed {n} keep mark(s); those recordings now expire after {cfg.raw_audio_days} days.")
+        return 0
+    entries = vault.entries()
+    kept = [e for e in entries if vault.is_kept(e)]
+    days = sorted({e.path.parent.name for e in entries})
+    print(f"{len(entries)} recording(s) over {len(days)} day(s); {len(kept)} kept forever; "
+          f"{len(vault.expired())} due for deletion at the next prune.")
+    for w in vault.keep_windows():
+        print(f"  keep {w.start.astimezone():%Y-%m-%d %H:%M} to {w.end.astimezone():%H:%M} ({w.source})"
+              + (f" {w.note}" if w.note else ""))
+    return 0
 
 
 if __name__ == "__main__":

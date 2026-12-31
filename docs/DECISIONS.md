@@ -112,3 +112,11 @@ CTranslate2 4.5+ is built for cuBLAS 12 and cuDNN 9; we load them from `torch\li
 `nvidia-*-cu12` wheels), so no system CUDA toolkit or PATH edits are needed. The resolved
 CTranslate2 (4.9.5) hasn't been run on a GPU here. If `doctor --full` fails to load a CUDA DLL,
 pin `ctranslate2` to the release matching the installed CUDA libraries.
+
+## Raw audio: encrypted on the PC for 30 days, "keep" marks skip the delete (Dec 31, 2026)
+Abs first chose deleting audio after transcribing, then changed it to keeping 30 days. Raw audio is imported
+into an encrypted vault (AES-256-GCM via `cryptography`, file name bound in so swapped files fail). The key is
+wrapped with Windows DPAPI instead of a password, so nothing has to be typed each night and a copied folder or
+NAS backup is unreadable elsewhere. `prune` deletes vault recordings older than 30 days unless a keep window
+(from the PC or the watch button) or a per-file keep covers them. Transcripts aren't encrypted here; that's a
+separate choice if he wants it.

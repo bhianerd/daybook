@@ -104,11 +104,18 @@ class Daybook:
         else:
             report.whos_this = self.queue.expire(self.cfg.whos_this_days, now)
         report.audio = expired_audio(self.cfg.audio_root, self.cfg.raw_audio_days, now)
+        from .vault import Vault
+
+        vault = Vault(self.cfg.home, self.cfg.raw_audio_days)
+        expired_vault = vault.expired(now)
+        kept = sum(1 for e in vault.entries() if vault.is_kept(e))
         if not dry_run:
             for p in report.audio:
                 p.unlink(missing_ok=True)
-        return {"whos_this_expired": report.whos_this, "audio_deleted": [str(p) for p in report.audio],
-                "dry_run": dry_run}
+            vault.delete(expired_vault)
+        return {"whos_this_expired": report.whos_this,
+                "audio_deleted": [str(p) for p in report.audio] + [str(e.path) for e in expired_vault],
+                "kept": kept, "dry_run": dry_run}
 
 
 @dataclass

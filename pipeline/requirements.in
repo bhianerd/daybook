@@ -9,4 +9,5 @@ pyannote.audio==4.2.0
 speechbrain==1.1.2
 scipy
 numpy
+cryptography
 pytest

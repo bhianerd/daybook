@@ -19,7 +19,9 @@ av==19.1.0
 certifi==2026.11.20
     # via requests
 cffi==2.1.1
-    # via soundfile
+    # via
+    #   cryptography
+    #   soundfile
 charset-normalizer==3.5.3
     # via requests
 click==8.5.1
@@ -35,6 +37,8 @@ colorlog==6.12.0
     # via optuna
 contourpy==1.4.0
     # via matplotlib
+cryptography==51.0.1
+    # via -r requirements.in
 ctranslate2==4.9.5
     # via faster-whisper
 cycler==0.12.1
