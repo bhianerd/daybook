@@ -209,10 +209,17 @@ def ensure_internal_group(app):
     g = call("POST", "/betaGroups", {"data": {"type": "betaGroups",
              "attributes": {"name": INTERNAL_GROUP, "isInternalGroup": True, "hasAccessToAllBuilds": True},
              "relationships": {"app": rel("apps", app)}}})["data"]
-    if testers:
-        call("POST", "/betaGroups/%s/relationships/betaTesters" % g["id"],
-             {"data": [{"type": "betaTesters", "id": t["id"]} for t in testers]})
-    print("Made the internal %s group with %d tester(s)." % (INTERNAL_GROUP, len(testers)))
+    added = 0
+    for t in testers:
+        # Apple can refuse a tester (409 "cannot be assigned"); that must not stop the release.
+        try:
+            call("POST", "/betaGroups/%s/relationships/betaTesters" % g["id"],
+                 {"data": [{"type": "betaTesters", "id": t["id"]}]})
+            added += 1
+        except ApiError as e:
+            print("Couldn't add a tester to %s (HTTP %s); add them in App Store Connect > TestFlight."
+                  % (INTERNAL_GROUP, e.code))
+    print("Made the internal %s group with %d tester(s)." % (INTERNAL_GROUP, added))
 
 
 def distribute(version, build, notes_file):
