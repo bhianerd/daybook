@@ -106,7 +106,7 @@ class Daybook:
         report.audio = expired_audio(self.cfg.audio_root, self.cfg.raw_audio_days, now)
         from .vault import Vault
 
-        vault = Vault(self.cfg.home, self.cfg.raw_audio_days)
+        vault = Vault.from_config(self.cfg)
         expired_vault = vault.expired(now)
         kept = sum(1 for e in vault.entries() if vault.is_kept(e))
         if not dry_run:

@@ -38,6 +38,7 @@ python -m daybook process --vault-day 2026-12-30   # process a day straight from
 python -m daybook keep --day 2026-12-30    # or --from/--to, or --file: keep past the 30 days
 python -m daybook unkeep --from ... --to ...
 python -m daybook vault                    # what's stored, what's kept, what expires next
+python -m daybook keys                     # once: key for iPhone uploads; public half goes in the vault
 python -m daybook prune [--dry-run]       # Who's this? after 7 days, raw audio after 30 days (kept stays)
 python -m daybook doctor [--full]
 ```
@@ -60,6 +61,10 @@ python -m daybook doctor [--full]
 - **Raw audio is encrypted** in `<DAYBOOK_HOME>/vault` (AES-256-GCM). The key in `keys/audio.key` is
   wrapped with Windows DPAPI, so it only opens for your Windows account on this PC. Processing decrypts into
   a temporary folder that is deleted right after. Keep `keys/` out of any backup that leaves the PC.
+- **Vault on the NAS:** set `vault_dir = "Z:/daybook"` (the NAS share) in `config.toml` and run
+  `daybook keys` once. The iPhone uploads each recording sealed to this PC's public key, so the NAS only
+  holds ciphertext; the PC reads from the share to transcribe. `nas/prune_nas.py` runs the 30-day delete
+  on the NAS itself (DSM Task Scheduler, daily) and needs no key.
 - **Keep marks** come from `daybook keep` or the watch's "Keep this conversation" button (15 minutes either
   side), which arrives as a small `keep-*.json` file next to the audio.
 

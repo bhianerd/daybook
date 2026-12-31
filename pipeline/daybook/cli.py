@@ -40,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     uk.add_argument("--from", dest="start", type=_parse_start, required=True)
     uk.add_argument("--to", dest="end", type=_parse_start, required=True)
     sub.add_parser("vault", help="what's in the encrypted vault, and what's kept")
+    sub.add_parser("keys", help="make this PC's key for iPhone uploads and put its public half in the vault")
 
     pr = sub.add_parser("process", help="transcribe and label one day's audio")
     pr.add_argument("folder", type=Path, nargs="?", help="a folder of plain audio (omit with --vault-day)")
@@ -103,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.vault_day:
             from .vault import Vault
 
-            vault = Vault(cfg.home, cfg.raw_audio_days)
+            vault = Vault.from_config(cfg)
             entries = vault.day_entries(args.vault_day)
             if not entries:
                 print(f"Nothing in the vault for {args.vault_day}.", file=sys.stderr)
@@ -122,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
               f"{len(data['speakers'])} speakers ({unknown} unknown)")
         return 0
 
-    if args.cmd in ("import", "keep", "unkeep", "vault"):
+    if args.cmd in ("import", "keep", "unkeep", "vault", "keys"):
         return _vault_command(args, cfg)
 
     from .actions import Daybook
@@ -160,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
             outdir.mkdir(parents=True, exist_ok=True)
             from .vault import Vault
 
-            vault = Vault(cfg.home, cfg.raw_audio_days)
+            vault = Vault.from_config(cfg)
             for n, s in enumerate(item["samples"], 1):
                 out = outdir / f"{args.id}-{n}.wav"
                 src = Path(s["path"])
@@ -214,7 +215,13 @@ def _vault_command(args, cfg) -> int:
 
     from .vault import Vault, import_folder
 
-    vault = Vault(cfg.home, cfg.raw_audio_days)
+    vault = Vault.from_config(cfg)
+    if args.cmd == "keys":
+        path, fp = vault.publish_public_key()
+        print(f"This PC's key for iPhone uploads is ready. Its public half is in {path}.")
+        print(f"Fingerprint: {fp}  (the iPhone app shows the same code once it has fetched the key)")
+        print(f"The private half stays in {cfg.home / 'keys'}; keep that folder out of backups that leave this PC.")
+        return 0
     if args.cmd == "import":
         r = import_folder(vault, args.folder, keep_source=args.keep_source)
         tail = "" if args.keep_source else " The plain copies were deleted."

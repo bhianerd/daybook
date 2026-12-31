@@ -26,6 +26,8 @@ class Config:
     home: Path = field(default_factory=default_home)
     # Folder of raw audio that `prune` may delete from (input folders elsewhere are never touched).
     audio_dir: Path | None = None
+    # Where the encrypted raw-audio vault lives, e.g. the NAS share "Z:/daybook" (default <home>/vault).
+    vault_dir: Path | None = None
 
     # Speech recognition
     asr_model: str = "auto"  # auto -> large-v3-turbo on CUDA, small on CPU
@@ -85,7 +87,7 @@ def load_config(home: Path | None = None) -> Config:
         if unknown:
             raise ValueError(f"Unknown keys in {path}: {', '.join(sorted(unknown))}")
         for key, value in data.items():
-            if key in ("home", "audio_dir") and value is not None:
+            if key in ("home", "audio_dir", "vault_dir") and value is not None:
                 value = Path(value).expanduser()
             setattr(cfg, key, value)
     return cfg

@@ -120,3 +120,12 @@ wrapped with Windows DPAPI instead of a password, so nothing has to be typed eac
 NAS backup is unreadable elsewhere. `prune` deletes vault recordings older than 30 days unless a keep window
 (from the PC or the watch button) or a per-file keep covers them. Transcripts aren't encrypted here; that's a
 separate choice if he wants it.
+
+## Raw audio goes from the iPhone straight to the NAS, sealed to the PC's key (Dec 31, 2026)
+Abs asked for audio to go to his Synology NAS instead of the PC. The iPhone uploads each recording over
+WebDAV (Tailscale) while charging, sealed to the PC's X25519 public key (CryptoKit on the phone, `cryptography`
+on the PC). A Synology encrypted shared folder only protects the disk while it's unmounted, so it was not
+enough on its own: with sealing, the NAS, the network and anyone with NAS access see only ciphertext, and the
+phone needs only the public key, which it fetches from the vault. The PC reads the share to transcribe, since
+the NAS can't run Whisper. The 30-day delete runs on the NAS from a stdlib script driven by file names and keep
+marks (no key needed), and the PC's `prune` does the same when it runs.

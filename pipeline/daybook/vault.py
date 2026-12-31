@@ -15,6 +15,14 @@ Losing the key (or the Windows account) loses the audio, which is the point.
 
 "Keep" marks come from ``daybook keep`` on the PC or from the watch's "Keep this
 conversation" button, which sends a small ``keep-*.json`` file along with the audio.
+
+The vault can live on the NAS (``vault_dir`` in config.toml). Then the iPhone uploads
+straight to it, sealing each file to this PC's public key (``.dbk2``: X25519 + HKDF +
+AES-256-GCM), so the NAS and the network only ever see ciphertext and only this PC can
+open the audio. The public key sits in the vault as ``daybook-public-key.txt`` for the
+iPhone to fetch; the private key never leaves ``<DAYBOOK_HOME>/keys``. The phone drops
+keep marks into ``keeps/``. ``nas/prune_nas.py`` can run the 30-day delete on the NAS
+itself without any key.
 """
 
 from __future__ import annotations
@@ -35,8 +43,12 @@ from .ingest import AUDIO_EXTENSIONS, parse_watch_timestamp
 from .store import write_json
 
 MAGIC = b"DBK1"
+SEALED_MAGIC = b"DBK2"
 SUFFIX = ".dbk"
+SEALED_SUFFIX = ".dbk2"
 KEEP_FILE_PREFIX = "keep-"
+PUBLIC_KEY_FILE = "daybook-public-key.txt"
+HKDF_INFO = b"daybook-audio-v1"
 
 
 # ---- key -------------------------------------------------------------------------
@@ -62,8 +74,8 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
         kernel32.LocalFree(out.pbData)
 
 
-def load_or_create_key(home: Path) -> bytes:
-    path = home / "keys" / "audio.key"
+def load_or_create_key(home: Path, filename: str = "audio.key") -> bytes:
+    path = home / "keys" / filename
     windows = sys.platform == "win32"
     if path.exists():
         raw = path.read_bytes()
@@ -107,6 +119,56 @@ def decrypt_bytes(key: bytes, name: str, blob: bytes) -> bytes:
     return _aesgcm(key).decrypt(nonce, ct, name.encode())
 
 
+# ---- sealed files from the iPhone (public-key encryption) -----------------------------
+
+def _x25519():
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    return X25519PrivateKey, X25519PublicKey
+
+
+def public_key_bytes(private: bytes) -> bytes:
+    from cryptography.hazmat.primitives import serialization
+    priv_cls, _ = _x25519()
+    return priv_cls.from_private_bytes(private).public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+
+
+def fingerprint(public: bytes) -> str:
+    """Short code to compare on the PC and the iPhone, e.g. 3F9A-1C22-7B0E."""
+    h = hashlib.sha256(public).hexdigest()[:12].upper()
+    return "-".join(h[i:i + 4] for i in range(0, 12, 4))
+
+
+def _sealed_key(shared: bytes, eph_pub: bytes, recipient_pub: bytes, name: str) -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=eph_pub + recipient_pub,
+                info=HKDF_INFO + b"|" + name.encode()).derive(shared)
+
+
+def seal_bytes(recipient_pub: bytes, name: str, data: bytes) -> bytes:
+    """What the iPhone does (CryptoKit), here for tests: DBK2 + eph pub + nonce + ciphertext."""
+    from cryptography.hazmat.primitives import serialization
+    priv_cls, pub_cls = _x25519()
+    eph = priv_cls.generate()
+    eph_pub = eph.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    shared = eph.exchange(pub_cls.from_public_bytes(recipient_pub))
+    nonce = os.urandom(12)
+    key = _sealed_key(shared, eph_pub, recipient_pub, name)
+    return SEALED_MAGIC + eph_pub + nonce + _aesgcm(key).encrypt(nonce, data, name.encode())
+
+
+def open_sealed(private: bytes, name: str, blob: bytes) -> bytes:
+    if not blob.startswith(SEALED_MAGIC) or len(blob) < 4 + 32 + 12 + 16:
+        raise ValueError(f"{name}: not a sealed Daybook file")
+    priv_cls, pub_cls = _x25519()
+    eph_pub, nonce, ct = blob[4:36], blob[36:48], blob[48:]
+    priv = priv_cls.from_private_bytes(private)
+    shared = priv.exchange(pub_cls.from_public_bytes(eph_pub))
+    key = _sealed_key(shared, eph_pub, public_key_bytes(private), name)
+    return _aesgcm(key).decrypt(nonce, ct, name.encode())
+
+
 # ---- keep marks ----------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -140,18 +202,46 @@ class VaultEntry:
 
 
 class Vault:
-    def __init__(self, home: Path, keep_days: int = 30):
+    def __init__(self, home: Path, keep_days: int = 30, root: Path | None = None):
         self.home = home
-        self.root = home / "vault"
+        self.root = root or home / "vault"
         self.keep_days = keep_days
         self.root.mkdir(parents=True, exist_ok=True)
         self._key: bytes | None = None
+        self._private: bytes | None = None
+
+    @classmethod
+    def from_config(cls, cfg) -> "Vault":
+        return cls(cfg.home, cfg.raw_audio_days, cfg.vault_dir)
 
     @property
     def key(self) -> bytes:
         if self._key is None:
             self._key = load_or_create_key(self.home)
         return self._key
+
+    @property
+    def private_key(self) -> bytes:
+        """This PC's X25519 key for files the iPhone seals. Created on first use."""
+        if self._private is None:
+            self._private = load_or_create_key(self.home, "nas-x25519.key")
+        return self._private
+
+    def publish_public_key(self) -> tuple[Path, str]:
+        """Writes this PC's public key into the vault for the iPhone. Returns (path, fingerprint)."""
+        import base64
+
+        pub = public_key_bytes(self.private_key)
+        fp = fingerprint(pub)
+        path = self.root / PUBLIC_KEY_FILE
+        path.write_text(f"daybook-x25519 {base64.b64encode(pub).decode()} {fp}\n", encoding="utf-8")
+        return path, fp
+
+    def decrypt(self, e: "VaultEntry") -> bytes:
+        blob = e.path.read_bytes()
+        if blob.startswith(SEALED_MAGIC):
+            return open_sealed(self.private_key, e.name, blob)
+        return decrypt_bytes(self.key, e.name, blob)
 
     # -- keep marks --
     @property
@@ -164,8 +254,18 @@ class Vault:
         return {"windows": [], "files": []}
 
     def keep_windows(self) -> list[KeepWindow]:
-        return [KeepWindow(_parse(w["start"]), _parse(w["end"]), w.get("note", ""), w.get("source", "pc"))
-                for w in self._keep_data()["windows"]]
+        out = [KeepWindow(_parse(w["start"]), _parse(w["end"]), w.get("note", ""), w.get("source", "pc"))
+               for w in self._keep_data()["windows"]]
+        # Marks the iPhone dropped straight into the vault on the NAS.
+        keeps = self.root / "keeps"
+        if keeps.is_dir():
+            for p in sorted(keeps.glob(KEEP_FILE_PREFIX + "*.json")):
+                try:
+                    m = json.loads(p.read_text(encoding="utf-8"))
+                    out.append(KeepWindow(_parse(m["from"]), _parse(m["to"]), str(m.get("note", ""))[:200], "watch"))
+                except (ValueError, KeyError, json.JSONDecodeError, OSError):
+                    continue
+        return out
 
     def kept_files(self) -> set[str]:
         return set(self._keep_data()["files"])
@@ -194,7 +294,18 @@ class Vault:
         data["files"] = [n for n in data["files"]
                          if not ((t := parse_watch_timestamp(n)) and start <= t < end)]
         write_json(self.keep_path, data)
-        return before - len(data["windows"]) - len(data["files"])
+        removed = before - len(data["windows"]) - len(data["files"])
+        keeps = self.root / "keeps"
+        if keeps.is_dir():
+            for p in keeps.glob(KEEP_FILE_PREFIX + "*.json"):
+                try:
+                    m = json.loads(p.read_text(encoding="utf-8"))
+                    if KeepWindow(_parse(m["from"]), _parse(m["to"])).covers(start, end):
+                        p.unlink()
+                        removed += 1
+                except (ValueError, KeyError, json.JSONDecodeError, OSError):
+                    continue
+        return removed
 
     def is_kept(self, e: VaultEntry) -> bool:
         if e.name in self.kept_files():
@@ -206,8 +317,9 @@ class Vault:
     def entries(self) -> list[VaultEntry]:
         out = []
         index = self._index()
-        for p in sorted(self.root.rglob("*" + SUFFIX)):
-            name = p.name[: -len(SUFFIX)]
+        files = [p for p in self.root.rglob("*") if p.is_file() and p.suffix in (SUFFIX, SEALED_SUFFIX)]
+        for p in sorted(files):
+            name = p.name[: -len(p.suffix)]
             info = index.get(name, {})
             start = _parse(info["start"]) if "start" in info else (
                 parse_watch_timestamp(name) or datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc))
@@ -255,7 +367,7 @@ class Vault:
         with tempfile.TemporaryDirectory(dir=tmp_root) as d:
             folder = Path(d)
             for e in entries:
-                (folder / e.name).write_bytes(decrypt_bytes(self.key, e.name, e.path.read_bytes()))
+                (folder / e.name).write_bytes(self.decrypt(e))
             yield folder
 
     def day_entries(self, day: str) -> list[VaultEntry]:

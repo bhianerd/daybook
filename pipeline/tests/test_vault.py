@@ -99,3 +99,54 @@ def test_cli_keep_and_vault_listing(tmp_path, capsys):
     assert main(["--home", str(home), "vault"]) == 0
     out = capsys.readouterr().out
     assert "kept forever" in out and "birthday" in out
+
+
+def test_sealed_upload_from_iphone_opens_only_with_this_pc(tmp_path):
+    from daybook.vault import PUBLIC_KEY_FILE, Vault, open_sealed, seal_bytes, public_key_bytes
+    import base64
+
+    nas = tmp_path / "nas"
+    vault = Vault(tmp_path / "home", root=nas)
+    path, fp = vault.publish_public_key()
+    kind, b64, shown = (nas / PUBLIC_KEY_FILE).read_text().split()
+    assert kind == "daybook-x25519" and shown == fp
+    pub = base64.b64decode(b64)
+    # What the phone uploads into a day folder.
+    name = "daybook-20270101T120000Z-0003.m4a"
+    day = nas / "2027-01-01"
+    day.mkdir()
+    (day / (name + ".dbk2")).write_bytes(seal_bytes(pub, name, b"phone audio"))
+    entry = vault.find(name)
+    assert entry is not None and vault.decrypt(entry) == b"phone audio"
+    with vault.opened([entry]) as folder:
+        assert (folder / name).read_bytes() == b"phone audio"
+    other = Vault(tmp_path / "other-home", root=tmp_path / "x")
+    with pytest.raises(Exception):
+        open_sealed(other.private_key, name, (day / (name + ".dbk2")).read_bytes())
+    assert public_key_bytes(vault.private_key) == pub
+
+
+def test_nas_prune_script_matches_vault_rules(tmp_path):
+    import importlib.util
+    import pathlib
+
+    spec = importlib.util.spec_from_file_location(
+        "prune_nas", pathlib.Path(__file__).resolve().parents[2] / "nas" / "prune_nas.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    root = tmp_path / "nas"
+    (root / "2026-12-01").mkdir(parents=True)
+    (root / "keeps").mkdir()
+    old = NOW - timedelta(days=40)
+    kept_t = NOW - timedelta(days=45)
+    names = {
+        "old": f"daybook-{old:%Y%m%dT%H%M%S}Z-0001.m4a.dbk2",
+        "kept": f"daybook-{kept_t:%Y%m%dT%H%M%S}Z-0002.m4a.dbk2",
+        "new": f"daybook-{NOW - timedelta(days=3):%Y%m%dT%H%M%S}Z-0003.m4a.dbk2",
+    }
+    for n in names.values():
+        (root / "2026-12-01" / n).write_bytes(b"ciphertext")
+    (root / "keeps" / "keep-20261231T000000Z.json").write_text(json.dumps(
+        {"from": (kept_t - timedelta(minutes=15)).isoformat(), "to": (kept_t + timedelta(minutes=15)).isoformat()}))
+    gone = mod.expired(root, 30, NOW)
+    assert [p.name for p in gone] == [names["old"]]
