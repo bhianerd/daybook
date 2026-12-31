@@ -42,6 +42,7 @@ final class RecorderController: ObservableObject {
             guard settings != oldValue else { return }
             saveSettings()
             logSettings(detail: nil)
+            applyWhileRecording(from: oldValue)
         }
     }
     @Published var step: TestStep? {
@@ -93,6 +94,7 @@ final class RecorderController: ObservableObject {
     // MARK: - Start and pause
 
     func toggle() {
+        if autoTest != nil { stopAutoTest(); return }  // Pause during the test ends it
         if status == .recording { pause() } else { start(reason: "tap") }
     }
 
@@ -405,15 +407,118 @@ final class RecorderController: ObservableObject {
         log.add(LogEvent(kind: .settings, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
                          mode: settings.mode.rawValue, engine: settings.engine.rawValue,
                          batchSeconds: settings.batchSeconds, detail: detail))
-        // Mode and engine take effect at once while recording.
-        if status == .recording {
-            endCapture(keepPending: true)
-            do { try beginCapture() } catch {
-                status = .failed(error.localizedDescription)
-                log.add(LogEvent(kind: .captureStopped, battery: batterySnapshot().level,
-                                 detail: "restart after settings change failed: \(error.localizedDescription)"))
-            }
+    }
+
+    /// Settings take effect at once while recording. A change of what's saved (the mode)
+    /// with the engine already running only reconfigures the speech gate and batching, so
+    /// the microphone never stops: watchOS won't let it start again in the background,
+    /// which the automatic battery test relies on. Anything else restarts capture.
+    private func applyWhileRecording(from old: RecorderSettings) {
+        guard status == .recording else { return }
+        let needsRecorder = settings.engine == .recorder && settings.mode == .all && !synthetic
+        if capture != nil, !needsRecorder, settings.batchSeconds == old.batchSeconds {
+            pipeline.finish(keep: true)
+            pipeline.configure(mode: settings.mode, batchSeconds: settings.batchSeconds)
+            return
         }
+        endCapture(keepPending: true)
+        do { try beginCapture() } catch {
+            status = .failed(error.localizedDescription)
+            log.add(LogEvent(kind: .captureStopped, battery: batterySnapshot().level,
+                             detail: "restart after settings change failed: \(error.localizedDescription)"))
+        }
+    }
+
+    // MARK: - Automatic battery test
+
+    struct AutoTest: Equatable {
+        var steps: [TestStep]
+        var index: Int
+        var stepStarted: Date
+        var stepSeconds: TimeInterval
+        var current: TestStep { steps[index] }
+        var stepEnds: Date { stepStarted.addingTimeInterval(stepSeconds) }
+        var finishes: Date { stepStarted.addingTimeInterval(stepSeconds * Double(steps.count - index)) }
+    }
+
+    @Published private(set) var autoTest: AutoTest?
+    private var autoTimer: DispatchSourceTimer?
+    private var engineBeforeTest: RecorderSettings.Engine?
+
+    /// Steps the app can run by itself. F needs Low Power Mode, which only the wearer can turn on.
+    static let autoSteps: [TestStep] = [.b, .c, .d, .e]
+
+    /// One tap: records with the engine and moves through steps B to E on its own, about
+    /// 35 minutes each, without ever stopping the microphone, then pauses, tells the wearer
+    /// and keeps the log for the iPhone.
+    func startAutoTest() {
+        let seconds = UserDefaults.standard.double(forKey: "DaybookAutoStepSeconds")
+        let stepSeconds = seconds > 0 ? seconds : 35 * 60
+        if status == .recording { pause() }
+        engineBeforeTest = settings.engine
+        if settings.engine != .engine { settings.engine = .engine }
+        step = Self.autoSteps[0]
+        log.add(LogEvent(kind: .note, detail: "auto test started: \(Self.autoSteps.count) steps of \(Int(stepSeconds)) s"))
+        start(reason: "auto test")
+        guard status == .recording else {
+            lastMessage = "Couldn't start the test. Check the microphone, then try again."
+            restoreEngine()
+            return
+        }
+        autoTest = AutoTest(steps: Self.autoSteps, index: 0, stepStarted: Date(), stepSeconds: stepSeconds)
+        scheduleNextStep(after: stepSeconds)
+    }
+
+    func stopAutoTest(finished: Bool = false) {
+        autoTimer?.cancel()
+        autoTimer = nil
+        guard autoTest != nil else { return }
+        autoTest = nil
+        log.add(LogEvent(kind: .note, detail: finished ? "auto test finished" : "auto test stopped early"))
+        if status == .recording || status == .interrupted { pause() }
+        restoreEngine()
+        refreshReport()
+        if finished {
+            WKInterfaceDevice.current().play(.success)
+            let content = UNMutableNotificationContent()
+            content.title = "Battery test finished"
+            content.body = "Put the watch on its charger with the iPhone nearby, and the results go to your iPhone."
+            content.sound = .default
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "autotest", content: content, trigger: nil))
+            lastMessage = "Battery test finished. Charge the watch to send the results to your iPhone."
+        }
+    }
+
+    private func restoreEngine() {
+        if let e = engineBeforeTest, e != settings.engine { settings.engine = e }
+        engineBeforeTest = nil
+    }
+
+    private func scheduleNextStep(after seconds: TimeInterval) {
+        autoTimer?.cancel()
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + seconds, leeway: .seconds(5))
+        t.setEventHandler { [weak self] in
+            Task { @MainActor in self?.advanceAutoTest() }
+        }
+        autoTimer = t
+        t.resume()
+    }
+
+    private func advanceAutoTest() {
+        guard var test = autoTest else { return }
+        // Log a battery reading at each boundary so every step has a clean start and end.
+        batteryTick()
+        guard test.index + 1 < test.steps.count else {
+            stopAutoTest(finished: true)
+            return
+        }
+        test.index += 1
+        test.stepStarted = Date()
+        autoTest = test
+        step = test.current  // switches what's saved without stopping the microphone
+        batteryTick()
+        scheduleNextStep(after: test.stepSeconds)
     }
 
     /// Deletes the last ten minutes: what's still in memory and any chunk that overlaps them.

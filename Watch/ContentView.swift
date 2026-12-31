@@ -187,8 +187,33 @@ private struct TestView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Do each step for about 35 minutes, wrist down, off the charger.")
-                    .font(.footnote)
+                if let t = c.autoTest {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Step \(t.index + 1) of \(t.steps.count)").font(Theme.title(.headline))
+                        Text(t.current.rawValue).font(Theme.body())
+                        Text("Next step in \(t.stepEnds, style: .timer)").font(Theme.body().monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text("Done around \(t.finishes.formatted(date: .omitted, time: .shortened))")
+                            .font(Theme.body()).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("autoTestStatus")
+                    }
+                    Button("Stop the test", role: .destructive) { c.stopAutoTest() }
+                        .accessibilityIdentifier("stopAutoTest")
+                } else {
+                    Button {
+                        c.startAutoTest()
+                    } label: {
+                        Label("Run the whole test", systemImage: "play.circle.fill")
+                            .font(Theme.body(.body).weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .tint(Theme.paused)
+                    .accessibilityIdentifier("runAutoTest")
+                    Text("Runs steps B to E by itself, about 35 minutes each (about 2 hours 20 minutes), then stops and tells you. Keep the watch off the charger and on your wrist. Step F needs Low Power Mode, which only you can turn on, so it's left out.")
+                        .font(Theme.body(.caption2)).foregroundStyle(.secondary)
+                }
+                Divider()
+                Text("Or pick a step yourself:").font(.footnote)
                 ForEach(TestStep.allCases, id: \.self) { s in
                     Button {
                         c.step = s

@@ -36,6 +36,26 @@ final class RecorderFlowTests: XCTestCase {
         attachScreenshot(app, name: "paused")
     }
 
+    /// The one-tap battery test with 4-second steps: it moves through B to E and stops by itself.
+    func testAutomaticBatteryTestRunsAllStepsAndStops() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookAutoStepSeconds", "4"]
+        app.launch()
+        let open = app.buttons["Battery test"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        for _ in 0..<3 where !open.isHittable { app.swipeUp() }
+        open.tap()
+        let run = app.buttons["runAutoTest"]
+        XCTAssertTrue(run.waitForExistence(timeout: 10))
+        run.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["autoTestStatus"].waitForExistence(timeout: 10),
+                      "should show the running test")
+        attachScreenshot(app, name: "auto test running")
+        // 4 steps x 4 s, plus slack: the run button comes back when it's done.
+        XCTAssertTrue(run.waitForExistence(timeout: 45), "the test should finish by itself")
+        attachScreenshot(app, name: "auto test finished")
+    }
+
     private func attachScreenshot(_ app: XCUIApplication, name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
         a.name = name

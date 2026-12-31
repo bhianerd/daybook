@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0 (build 5)
+
+What to Test: The battery test now runs itself. On the watch, open Daybook, tap Battery test, then Run the whole test. It goes through steps B to E on its own, about 35 minutes each (about 2 hours 20 minutes), never stopping the microphone, then stops and taps your wrist. Keep the watch on your wrist and off the charger. When it's done, put the watch on its charger near your iPhone, open Daybook on the iPhone and share the battery test summary.
+
 ## 0.4.0 (build 4)
 
 What to Test: The iPhone app can now send recordings straight to your NAS while it charges. Open Daybook on your iPhone, tap NAS, enter the NAS folder address, user name and password, and tap Connect. Check that the PC key code matches the one your PC printed. Recordings are locked to your PC's key before they leave the phone. The watch also keeps a "not saving" warning on screen if a save fails.
