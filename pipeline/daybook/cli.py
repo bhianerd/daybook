@@ -20,6 +20,21 @@ def _parse_start(value: str) -> datetime:
     return dt
 
 
+def attach_places(transcript_json: Path, places: list[dict], timezone_name: str | None) -> None:
+    """Adds the day's places to transcript.json and rewrites transcript.md with them."""
+    if not places:
+        return
+    from .process import local_tz
+    from .transcript import load, save
+
+    tz = local_tz(timezone_name)
+    fmt = lambda iso: datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(tz).strftime("%H:%M")  # noqa: E731
+    data = load(transcript_json)
+    data["places"] = [dict(v, local_from=fmt(v["arrived"]), local_to=fmt(v["left"]) if v.get("left") else None)
+                      for v in places]
+    save(transcript_json, data)  # also rewrites transcript.md
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="daybook", description="Daybook local audio pipeline")
     p.add_argument("--home", type=Path, help="data root (default: $DAYBOOK_HOME or ~/Daybook)")
@@ -112,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
             # Decrypted only into a temporary folder that's deleted when processing ends.
             with vault.opened(entries) as folder:
                 out = process_day(folder, cfg, start_override=args.start, day=args.day or args.vault_day)
+            attach_places(out, vault.places(args.vault_day), cfg.timezone)
         elif args.folder:
             out = process_day(args.folder, cfg, start_override=args.start, day=args.day)
         else:

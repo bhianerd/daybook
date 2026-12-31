@@ -21,6 +21,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 NAME = re.compile(r"^daybook-(\d{8}T\d{6})Z-\d+\.[A-Za-z0-9]+\.dbk2?$")
+# Places the iPhone logged: deleted after the same number of days; keep marks don't apply.
+PLACE = re.compile(r"^place-(\d{8}T\d{6})Z\.json\.dbk2$")
 
 
 def parse_time(s: str) -> datetime:
@@ -49,6 +51,11 @@ def expired(root: Path, days: int, now: datetime) -> list[Path]:
     cutoff = now - timedelta(days=days)
     out = []
     for p in sorted(root.rglob("*")):
+        place = PLACE.match(p.name)
+        if p.is_file() and place:
+            if datetime.strptime(place.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc) <= cutoff:
+                out.append(p)
+            continue
         m = NAME.match(p.name)
         if not p.is_file() or not m:
             continue

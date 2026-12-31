@@ -102,6 +102,16 @@ def render_markdown(data: dict) -> str:
     dropped = {k: v for k, v in data.get("dropped", {}).items() if v}
     if dropped:
         lines += ["Dropped: " + ", ".join(f"{k.replace('_seconds', '')} {v:.0f}s" for k, v in dropped.items()), ""]
+    places = data.get("places") or []
+    if places:
+        lines += ["## Places", ""]
+        for v in places:
+            when = v.get("local_from", "?") + (f"–{v['local_to']}" if v.get("local_to") else ", still there")
+            where = v.get("name") or "Unnamed place"
+            if v.get("address") and v.get("address") != where:
+                where += f", {v['address']}"
+            lines.append(f"- {when} · {where}")
+        lines += ["", "## Conversations", ""]
     prev = None
     for seg in data["segments"]:
         t = datetime.fromisoformat(seg["start"]).strftime("%H:%M:%S")

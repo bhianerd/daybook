@@ -30,6 +30,8 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import json
+import logging
+import re
 import os
 import sys
 import tempfile
@@ -43,11 +45,17 @@ from .ingest import AUDIO_EXTENSIONS, parse_watch_timestamp
 from .store import write_json
 
 MAGIC = b"DBK1"
+log = logging.getLogger(__name__)
+
 SEALED_MAGIC = b"DBK2"
 SUFFIX = ".dbk"
 SEALED_SUFFIX = ".dbk2"
 KEEP_FILE_PREFIX = "keep-"
 PUBLIC_KEY_FILE = "daybook-public-key.txt"
+# Places the iPhone logged (Core Location visits), sealed like audio, kept under places/<day>/.
+PLACE_PREFIX = "place-"
+PLACES_DIR = "places"
+PLACE_NAME = re.compile(r"^place-(\d{8}T\d{6})Z\.json\.dbk2$")
 HKDF_INFO = b"daybook-audio-v1"
 
 
@@ -317,7 +325,8 @@ class Vault:
     def entries(self) -> list[VaultEntry]:
         out = []
         index = self._index()
-        files = [p for p in self.root.rglob("*") if p.is_file() and p.suffix in (SUFFIX, SEALED_SUFFIX)]
+        files = [p for p in self.root.rglob("*") if p.is_file() and p.suffix in (SUFFIX, SEALED_SUFFIX)
+                 and not p.name.startswith(PLACE_PREFIX)]
         for p in sorted(files):
             name = p.name[: -len(p.suffix)]
             info = index.get(name, {})
@@ -372,6 +381,46 @@ class Vault:
 
     def day_entries(self, day: str) -> list[VaultEntry]:
         return [e for e in self.entries() if e.path.parent.name == day]
+
+    # -- places --
+    def _place_files(self) -> list[Path]:
+        root = self.root / PLACES_DIR
+        if not root.is_dir():
+            return []
+        return sorted(p for p in root.rglob(PLACE_PREFIX + "*" + SEALED_SUFFIX) if p.is_file())
+
+    def places(self, day: str) -> list[dict]:
+        """The visits the iPhone logged for ``day`` (its places/<day>/ folder), oldest first.
+
+        Each is a dict with ``arrived`` and ``left`` (ISO times, ``left`` may be missing for
+        a visit still going), ``name``, ``address``, ``lat``, ``lon``. Unreadable files are
+        skipped rather than failing the day.
+        """
+        out = []
+        for p in self._place_files():
+            if p.parent.name != day:
+                continue
+            name = p.name[: -len(SEALED_SUFFIX)]
+            try:
+                visit = json.loads(open_sealed(self.private_key, name, p.read_bytes()))
+                _parse(visit["arrived"])
+            except Exception:  # noqa: BLE001 - a bad file shouldn't sink the day
+                log.warning("skipping unreadable place file %s", p.name)
+                continue
+            out.append({k: visit.get(k) for k in ("arrived", "left", "name", "address", "lat", "lon")})
+        return sorted(out, key=lambda v: v["arrived"])
+
+    def expired_places(self, now: datetime | None = None) -> list[Path]:
+        """Place files logged more than ``keep_days`` ago (by the time in their name)."""
+        if self.keep_days <= 0:
+            return []
+        cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=self.keep_days)
+        out = []
+        for p in self._place_files():
+            m = PLACE_NAME.match(p.name)
+            if m and datetime.strptime(m.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc) <= cutoff:
+                out.append(p)
+        return out
 
     def expired(self, now: datetime | None = None) -> list[VaultEntry]:
         """Recordings older than ``keep_days`` that aren't marked keep."""

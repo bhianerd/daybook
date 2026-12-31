@@ -108,13 +108,17 @@ class Daybook:
 
         vault = Vault.from_config(self.cfg)
         expired_vault = vault.expired(now)
+        expired_places = vault.expired_places(now)
         kept = sum(1 for e in vault.entries() if vault.is_kept(e))
         if not dry_run:
             for p in report.audio:
                 p.unlink(missing_ok=True)
             vault.delete(expired_vault)
+            for p in expired_places:
+                p.unlink(missing_ok=True)
         return {"whos_this_expired": report.whos_this,
                 "audio_deleted": [str(p) for p in report.audio] + [str(e.path) for e in expired_vault],
+                "places_deleted": [str(p) for p in expired_places],
                 "kept": kept, "dry_run": dry_run}
 
 

@@ -129,3 +129,7 @@ enough on its own: with sealing, the NAS, the network and anyone with NAS access
 phone needs only the public key, which it fetches from the vault. The PC reads the share to transcribe, since
 the NAS can't run Whisper. The 30-day delete runs on the NAS from a stdlib script driven by file names and keep
 marks (no key needed), and the PC's `prune` does the same when it runs.
+
+## Places in the day log
+
+The iPhone logs visits (Core Location's visit monitoring, which costs little battery) with a place name from Apple's reverse geocoder, seals each one to this PC's key like audio, and uploads it to `places/<day>/place-<time>Z.json.dbk2` on the NAS. `daybook process --vault-day` adds a Places section to transcript.md. Place files are deleted after the same 30 days as raw audio, by the PC and by `prune_nas.py`; keep marks don't apply to them. Synthetic places only in tests.

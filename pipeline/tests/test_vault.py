@@ -150,3 +150,60 @@ def test_nas_prune_script_matches_vault_rules(tmp_path):
         {"from": (kept_t - timedelta(minutes=15)).isoformat(), "to": (kept_t + timedelta(minutes=15)).isoformat()}))
     gone = mod.expired(root, 30, NOW)
     assert [p.name for p in gone] == [names["old"]]
+
+
+def _sealed_place(vault, nas, arrived: datetime, left: datetime | None, name: str = "Test Cafe"):
+    from daybook.vault import public_key_bytes, seal_bytes
+
+    pub = public_key_bytes(vault.private_key)
+    fname = f"place-{arrived:%Y%m%dT%H%M%S}Z.json"
+    day = nas / "places" / f"{arrived:%Y-%m-%d}"
+    day.mkdir(parents=True, exist_ok=True)
+    visit = {"arrived": arrived.isoformat(), "left": left.isoformat() if left else None,
+             "name": name, "address": "1 Example St", "lat": 0.0, "lon": 0.0}
+    (day / (fname + ".dbk2")).write_bytes(seal_bytes(pub, fname, json.dumps(visit).encode()))
+    return day / (fname + ".dbk2")
+
+
+def test_places_open_by_day_and_stay_out_of_audio(tmp_path):
+    nas = tmp_path / "nas"
+    vault = Vault(tmp_path / "home", root=nas)
+    t = datetime(2027, 1, 1, 15, 0, tzinfo=timezone.utc)
+    _sealed_place(vault, nas, t + timedelta(hours=3), None, "Later Park")
+    _sealed_place(vault, nas, t, t + timedelta(hours=1))
+    (nas / "places" / "2027-01-01" / "place-20270101T170000Z.json.dbk2").write_bytes(b"DBK2 not really")
+    visits = vault.places("2027-01-01")
+    assert [v["name"] for v in visits] == ["Test Cafe", "Later Park"]
+    assert visits[1]["left"] is None
+    assert vault.entries() == []  # never mistaken for recordings
+    assert vault.places("2027-01-02") == []
+
+
+def test_places_expire_with_audio_and_on_the_nas(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    nas = tmp_path / "nas"
+    vault = Vault(tmp_path / "home", root=nas, keep_days=30)
+    old = _sealed_place(vault, nas, NOW - timedelta(days=31), NOW - timedelta(days=31) + timedelta(hours=1))
+    new = _sealed_place(vault, nas, NOW - timedelta(days=2), None)
+    assert vault.expired_places(NOW) == [old]
+    spec = importlib.util.spec_from_file_location(
+        "prune_nas", Path(__file__).resolve().parents[2] / "nas" / "prune_nas.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.expired(nas, 30, NOW) == [old]
+    assert new.exists()
+
+
+def test_places_section_in_transcript_markdown():
+    from daybook.transcript import render_markdown
+
+    data = {"day": "2027-01-01", "timezone": "America/Chicago", "generated_at": "x",
+            "models": {"asr": "a", "diarizer": "d"}, "speakers": {}, "segments": [], "files": [],
+            "places": [{"local_from": "09:00", "local_to": "10:00", "name": "Test Cafe", "address": "1 Example St"},
+                       {"local_from": "12:00", "local_to": None, "name": None, "address": None}]}
+    md = render_markdown(data)
+    assert "## Places" in md
+    assert "- 09:00–10:00 · Test Cafe, 1 Example St" in md
+    assert "- 12:00, still there · Unnamed place" in md
