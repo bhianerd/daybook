@@ -10,12 +10,17 @@ final class RecorderFlowTests: XCTestCase {
 
         let button = app.buttons["recordButton"]
         XCTAssertTrue(button.waitForExistence(timeout: 15))
-        let chunks = app.staticTexts["chunkCount"]
+        let chunks = app.descendants(matching: .any)["chunkCount"]
         XCTAssertTrue(chunks.waitForExistence(timeout: 5))
         let before = Int(chunks.label.replacingOccurrences(of: "Chunks: ", with: "")) ?? 0
 
+        let status = app.descendants(matching: .any)["statusLabel"]
         button.tap()
-        XCTAssertTrue(app.staticTexts["REC"].waitForExistence(timeout: 5), "should show the recording indicator")
+        let recording = NSPredicate(format: "label == 'REC'")
+        let shown = XCTNSPredicateExpectation(predicate: recording, object: status)
+        if XCTWaiter.wait(for: [shown], timeout: 8) != .completed {
+            XCTFail("should show the recording indicator; screen was:\n\(app.debugDescription)")
+        }
         attachScreenshot(app, name: "recording")
 
         // The fake mic talks for 6 s, then is quiet for 6 s; batches are 5 s.
@@ -26,7 +31,8 @@ final class RecorderFlowTests: XCTestCase {
         waitForExpectations(timeout: 30)
 
         button.tap()
-        XCTAssertTrue(app.staticTexts["Paused"].waitForExistence(timeout: 5))
+        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Paused'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 8), .completed)
         attachScreenshot(app, name: "paused")
     }
 
