@@ -11,6 +11,10 @@ final class ChunkStore {
     let logURL: URL
     private let writeQueue = DispatchQueue(label: "daybook.write", qos: .utility)
     private var nextIndex = 0
+    /// Deletions the user made: audio from `from` onwards, deleted at `at`. Only touched on writeQueue.
+    private var deletions: [(from: Date, at: Date)] = []
+
+    enum WriteError: Error { case deleted }
 
     init(root: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]) {
         chunksDir = root.appendingPathComponent("Chunks", isDirectory: true)
@@ -19,7 +23,9 @@ final class ChunkStore {
         try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         nextIndex = (chunkNames().compactMap { ChunkName.parse($0)?.index }.max() ?? -1) + 1
         // Leftovers from a write that a crash cut short.
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: chunksDir.path)) ?? [] where name.hasPrefix("tmp-") {
+        // ("rec-" files are the system recorder's unfinished files; they can't be played.)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: chunksDir.path)) ?? []
+        where name.hasPrefix("tmp-") || name.hasPrefix("rec-") {
             try? FileManager.default.removeItem(at: chunksDir.appendingPathComponent(name))
         }
     }
@@ -37,13 +43,38 @@ final class ChunkStore {
         return url(for: ChunkName.make(start: start, index: nextIndex))
     }
 
+    /// Where the system recorder writes a file while it's still open. Chunk lists and
+    /// transfers skip these; `publish` gives the file its chunk name once it's closed.
+    func recordingURL(for final: URL) -> URL {
+        chunksDir.appendingPathComponent("rec-" + final.lastPathComponent)
+    }
+
+    func publish(recording: URL, as final: URL) {
+        writeQueue.sync {
+            try? FileManager.default.moveItem(at: recording, to: final)
+        }
+    }
+
     /// Encodes and writes one batch. Calls back with the file's size, or an error.
-    func write(_ batch: AudioWindow, bitRate: Int, completion: @escaping (Result<(URL, Int), Error>) -> Void) {
+    /// `handedOff` is when the batch left the recorder: a deletion made after that,
+    /// covering the batch's time, drops it (`WriteError.deleted`) instead of saving it.
+    func write(_ batch: AudioWindow, bitRate: Int, handedOff: Date,
+               completion: @escaping (Result<(URL, Int), Error>) -> Void) {
         let final = newChunkURL(start: batch.start)
+        let end = batch.start.addingTimeInterval(batch.duration)
         writeQueue.async {
+            let deleted = { self.deletions.contains { $0.at >= handedOff && end > $0.from } }
+            guard !deleted() else { completion(.failure(WriteError.deleted)); return }
             let temp = self.chunksDir.appendingPathComponent("tmp-" + final.lastPathComponent)
             do {
                 try Self.encode(batch, to: temp, bitRate: bitRate)
+                // Checked again: this block is the only place files get their final name,
+                // and deleteRecent runs on the same queue, so nothing slips between them.
+                guard !deleted() else {
+                    try? FileManager.default.removeItem(at: temp)
+                    completion(.failure(WriteError.deleted))
+                    return
+                }
                 try FileManager.default.moveItem(at: temp, to: final)
                 let size = (try? FileManager.default.attributesOfItem(atPath: final.path)[.size] as? Int) ?? 0
                 completion(.success((final, size)))
@@ -80,6 +111,19 @@ final class ChunkStore {
 
     func delete(_ names: [String]) {
         for n in names { try? FileManager.default.removeItem(at: url(for: n)) }
+    }
+
+    /// The user's delete: picks files from the current list and removes them, and records
+    /// the deletion so batches still on their way that cover `from...now` are dropped.
+    /// Runs on the write queue so it can't interleave with a write. Returns what it deleted.
+    func deleteRecent(from: Date, now: Date, pick: ([String]) -> [String]) -> [String] {
+        writeQueue.sync {
+            deletions.append((from: from, at: now))
+            if deletions.count > 20 { deletions.removeFirst(deletions.count - 20) }
+            let names = pick(chunkNames())
+            delete(names)
+            return names
+        }
     }
 
     /// Deletes chunks older than `days` (only ones that never reached the iPhone are still here).

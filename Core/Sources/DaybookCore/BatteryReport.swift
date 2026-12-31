@@ -38,6 +38,7 @@ public struct BatteryReport: Equatable, Sendable {
         // The current run of readings for one step: (time, level, lowPower)
         var run: [(Date, Float, Bool?)] = []
         var runStep = ""
+        var recHours = 0.0
 
         func closeRun() {
             defer { run.removeAll() }
@@ -50,6 +51,14 @@ public struct BatteryReport: Equatable, Sendable {
             for r in run { if let lp = r.2 { s.lowPowerSeen.insert(lp) } }
             if totals[runStep] == nil { stepOrder.append(runStep) }
             totals[runStep] = s
+        }
+
+        /// The mic stopped (pause or interruption): end the recording stretch and battery run.
+        func stopCapture(at t: Date) {
+            closeRun()
+            if recording, let s = lastStart { recHours += t.timeIntervalSince(s) / 3600 }
+            recording = false
+            lastStart = nil
         }
 
         func label() -> String { step == "unlabelled" ? "\(mode == "speech" ? "Speech only" : "All audio")" : step }
@@ -66,10 +75,7 @@ public struct BatteryReport: Equatable, Sendable {
                 recording = true
                 lastStart = e.t
             case .pause:
-                closeRun()
-                if recording, let s = lastStart { recordingHours += e.t.timeIntervalSince(s) / 3600 }
-                recording = false
-                lastStart = nil
+                stopCapture(at: e.t)
             case .settings:
                 if let d = e.detail, d.hasPrefix("step=") { step = String(d.dropFirst(5)) }
             case .chunk:
@@ -82,8 +88,24 @@ public struct BatteryReport: Equatable, Sendable {
                 gapSeconds += e.seconds ?? 0
             case .interruptionBegan:
                 interruptions += 1
+                // The app stops the mic for a call or Siri. Builds before 0.2.0 logged no
+                // captureStopped, so this and the cases below also mark the stop.
+                stopCapture(at: e.t)
+            case .captureStopped, .mediaReset:
+                stopCapture(at: e.t)
+            case .note where e.detail == "engine configuration changed":
+                stopCapture(at: e.t)
             case .resumeAttempt:
                 if e.ok == true { resumesOK += 1 } else { resumesFailed += 1 }
+                let rotation = e.detail?.hasPrefix("recorder new file") == true
+                if e.ok == true, !recording, !rotation {
+                    // The mic came back: a new stretch of recording starts here.
+                    closeRun()
+                    recording = true
+                    lastStart = e.t
+                } else if e.ok != true, rotation {
+                    stopCapture(at: e.t)
+                }
             default:
                 break
             }
@@ -99,8 +121,9 @@ public struct BatteryReport: Equatable, Sendable {
         }
         closeRun()
         if recording, let s = lastStart, let end = events.map(\.t).max() {
-            recordingHours += end.timeIntervalSince(s) / 3600
+            recHours += end.timeIntervalSince(s) / 3600
         }
+        recordingHours = recHours
         steps = stepOrder.compactMap { totals[$0] }
     }
 

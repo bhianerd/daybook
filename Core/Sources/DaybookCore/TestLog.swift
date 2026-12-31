@@ -19,6 +19,7 @@ public struct LogEvent: Codable, Equatable, Sendable {
         case mediaReset
         case sync             // files sent to the iPhone
         case note
+        case captureStopped   // the mic stopped without the user pausing (call, Siri, audio reset)
     }
 
     public var t: Date

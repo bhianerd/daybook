@@ -3,7 +3,8 @@ import WatchConnectivity
 
 /// Sends chunk files and the test log to the iPhone, only while the watch is
 /// on its charger, so no radio time is spent during the day. A chunk is
-/// deleted from the watch once the iPhone has it.
+/// deleted from the watch only when the iPhone says it saved it (a "saved"
+/// message), not when the transfer finishes: a failed save keeps the watch copy.
 final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
     static let shared = WatchSync()
 
@@ -43,14 +44,24 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
         let meta = fileTransfer.file.metadata ?? [:]
         queue.async {
             if meta["kind"] as? String == "chunk", let name = meta["name"] as? String {
+                // Free to send again next time unless the iPhone confirms it saved it.
                 self.inFlight.remove(name)
-                if error == nil { ChunkStore.shared.delete([name]) }
             } else {
                 try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
             }
             if let error {
                 EventLog.shared.add(LogEvent(kind: .sync, ok: false, detail: error.localizedDescription))
             }
+        }
+    }
+
+    /// The iPhone's confirmation that it saved these chunks. Only then is the watch copy deleted.
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        guard let saved = userInfo["saved"] as? [String] else { return }
+        let names = saved.filter { ChunkName.parse($0) != nil }
+        queue.async {
+            ChunkStore.shared.delete(names)
+            EventLog.shared.add(LogEvent(kind: .sync, detail: "iPhone saved \(names.count) chunks"))
         }
     }
 }
