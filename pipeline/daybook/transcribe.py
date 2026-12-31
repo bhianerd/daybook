@@ -91,6 +91,9 @@ class FasterWhisperTranscriber:
             word_timestamps=True,
             vad_filter=False,  # silence is already removed; times must stay 1:1 with the session
             condition_on_previous_text=False,  # pieces from different moments are glued together
+            # Detect the language per 30 s window, not once per session: Abs switches
+            # between English and Telugu with his parents.
+            multilingual=self.language is None,
         )
         words: list[Word] = []
         for seg in segments:

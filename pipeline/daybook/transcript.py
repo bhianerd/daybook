@@ -122,6 +122,12 @@ def render_markdown(data: dict) -> str:
                 lines.append("")
             conf = f" ({seg['confidence']:.2f})" if seg.get("confidence") is not None and seg.get("person") else ""
             lines.append(f"**{t} · {label}**{conf}")
-        lines.append(f"{seg['text']}  <sub>{t} {ref}</sub>")
+        if seg.get("english"):
+            lines.append(f"{seg['english']}  <sub>{t} {ref} · translated from Telugu</sub>")
+            lines.append(f"> {seg['text']}")
+        elif seg.get("language", "en") != "en":
+            lines.append(f"{seg['text']}  <sub>{t} {ref} · Telugu, not translated</sub>")
+        else:
+            lines.append(f"{seg['text']}  <sub>{t} {ref}</sub>")
         prev = label
     return "\n".join(lines).rstrip() + "\n"

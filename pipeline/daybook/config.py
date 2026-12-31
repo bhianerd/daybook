@@ -33,7 +33,8 @@ class Config:
     asr_model: str = "auto"  # auto -> large-v3-turbo on CUDA, small on CPU
     device: str = "auto"  # auto | cuda | cpu
     compute_type: str = "auto"  # auto -> int8_float16 on CUDA, int8 on CPU
-    language: str | None = None  # None = autodetect per session
+    language: str | None = None  # None = autodetect (each 30 s window, so Telugu/English mixes work)
+    polish: str = "codex"  # codex: Codex CLI cleans up and translates Telugu segments' text | off
     beam_size: int = 5
 
     # Speaker separation

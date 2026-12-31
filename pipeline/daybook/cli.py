@@ -35,6 +35,17 @@ def attach_places(transcript_json: Path, places: list[dict], timezone_name: str 
     save(transcript_json, data)  # also rewrites transcript.md
 
 
+def polish_transcript(transcript_json: Path, mode: str) -> dict:
+    """Tags Telugu segments and (mode "codex") has Codex translate them; rewrites the files."""
+    from .polish import polish
+    from .transcript import load, save
+
+    data = load(transcript_json)
+    summary = polish(data, mode)
+    save(transcript_json, data)
+    return summary
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="daybook", description="Daybook local audio pipeline")
     p.add_argument("--home", type=Path, help="data root (default: $DAYBOOK_HOME or ~/Daybook)")
@@ -68,6 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--asr-model", help="faster-whisper model, e.g. large-v3-turbo, small, tiny")
     pr.add_argument("--device", choices=["auto", "cuda", "cpu"])
     pr.add_argument("--language", help="force a language code, e.g. en")
+    pr.add_argument("--polish", choices=["codex", "off"],
+                    help="codex: have the Codex CLI translate Telugu segments (text only)")
+
+    po = sub.add_parser("polish", help="translate a processed day's Telugu segments with Codex")
+    po.add_argument("day", help="YYYY-MM-DD")
+    po.add_argument("--off", action="store_true", help="only tag languages, send nothing")
 
     wt = sub.add_parser("whos-this", help="unknown voices waiting for a name")
     wsub = wt.add_subparsers(dest="action", required=True)
@@ -133,10 +150,26 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("Give a folder or --vault-day.", file=sys.stderr)
             return 2
+        p = polish_transcript(out, args.polish or cfg.polish)
+        if p["telugu_segments"]:
+            print(f"Telugu: {p['telugu_segments']} segment(s), {p['translated']} translated"
+                  + (" by Codex" if p["by"] else " (Codex unavailable: run `daybook polish` later)"))
         data = json.loads(out.read_text(encoding="utf-8"))
         unknown = sum(1 for s in data["speakers"].values() if s["status"] == "unknown")
         print(f"Wrote {out} and {out.with_suffix('.md').name}: {len(data['segments'])} segments, "
               f"{len(data['speakers'])} speakers ({unknown} unknown)")
+        return 0
+
+    if args.cmd == "polish":
+        from .store import Store
+
+        path = Store(cfg.home).transcript_path(args.day)
+        if not path.exists():
+            print(f"No transcript for {args.day} yet: run `daybook process --vault-day {args.day}`.", file=sys.stderr)
+            return 1
+        p = polish_transcript(path, "off" if args.off else "codex")
+        print(f"Telugu: {p['telugu_segments']} segment(s), {p['translated']} translated"
+              + (" by Codex" if p["by"] else ""))
         return 0
 
     if args.cmd in ("import", "keep", "unkeep", "vault", "keys"):
