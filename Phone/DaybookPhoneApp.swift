@@ -4,16 +4,33 @@ import WatchConnectivity
 @main
 struct DaybookPhoneApp: App {
     @StateObject private var inbox = PhoneInbox.shared
+    @StateObject private var nas = NASUploader.shared
+    @Environment(\.scenePhase) private var phase
+
+    init() {
+        // Has to be registered before launch finishes.
+        NASUploader.registerBackgroundTask(folder: PhoneInbox.shared.audioDir)
+    }
 
     var body: some Scene {
         WindowGroup {
-            PhoneView().environmentObject(inbox)
+            PhoneView().environmentObject(inbox).environmentObject(nas)
+        }
+        .onChange(of: phase) { _, newPhase in
+            switch newPhase {
+            case .active:
+                Task { await nas.uploadAll(from: inbox.audioDir); inbox.refresh() }
+            case .background:
+                NASUploader.scheduleBackgroundTask()
+            default:
+                break
+            }
         }
     }
 }
 
 /// Receives chunks and the test log from the watch and keeps them in this
-/// app's Documents folder. (Phase 4 moves them on to the NAS.)
+/// app's Documents folder until NASUploader has moved them to the NAS.
 @MainActor
 final class PhoneInbox: NSObject, ObservableObject {
     static let shared = PhoneInbox()
@@ -107,12 +124,16 @@ extension PhoneInbox: WCSessionDelegate {
         Task { @MainActor in
             self.lastReceived = Date()
             self.refresh()
+            // The watch only sends while it charges; if the iPhone is charging too, go now.
+            await NASUploader.shared.uploadAll(from: self.audioDir)
+            self.refresh()
         }
     }
 }
 
 struct PhoneView: View {
     @EnvironmentObject private var inbox: PhoneInbox
+    @EnvironmentObject private var nas: NASUploader
     @State private var confirmDelete = false
 
     var body: some View {
@@ -126,6 +147,14 @@ struct PhoneView: View {
                         Text("Put the watch on its charger with Daybook open, and the log arrives here.")
                             .foregroundStyle(.secondary)
                     }
+                }
+                Section("NAS") {
+                    NavigationLink {
+                        NASSettingsView()
+                    } label: {
+                        LabeledContent("Status", value: nas.isSetUp ? (nas.lastUpload.map { "Last sent \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Ready") : "Not set up")
+                    }
+                    Text(nas.status).font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Audio from the watch") {
                     Text("\(inbox.chunkCount) chunks, \(String(format: "%.1f", inbox.totalMB)) MB")
@@ -146,5 +175,48 @@ struct PhoneView: View {
                 Button("Delete all", role: .destructive) { inbox.deleteAllAudio() }
             }
         }
+    }
+}
+
+/// Where the NAS is and how to log in. The password is kept in this iPhone's Keychain.
+struct NASSettingsView: View {
+    @EnvironmentObject private var nas: NASUploader
+    @EnvironmentObject private var inbox: PhoneInbox
+    @State private var password = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("http://your-nas.your-tailnet.ts.net:5005/daybook", text: $nas.settings.baseURL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("NAS user name", text: $nas.settings.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                SecureField("NAS password", text: $password)
+            } header: {
+                Text("WebDAV folder on the NAS")
+            } footer: {
+                Text("Recordings are locked to your PC's key before they leave this iPhone, so the NAS only stores scrambled files.")
+            }
+            Section {
+                Button("Connect and get the PC's key") {
+                    if !password.isEmpty { nas.setPassword(password); password = "" }
+                    Task { await nas.connect() }
+                }
+                .disabled(nas.busy || nas.settings.baseURL.isEmpty)
+                if let fp = nas.fingerprint {
+                    LabeledContent("PC key code", value: fp)
+                }
+                Button("Send to the NAS now") {
+                    Task { await nas.uploadAll(from: inbox.audioDir, manual: true); inbox.refresh() }
+                }
+                .disabled(nas.busy || !nas.isSetUp)
+            } footer: {
+                Text(nas.status)
+            }
+        }
+        .navigationTitle("NAS")
     }
 }

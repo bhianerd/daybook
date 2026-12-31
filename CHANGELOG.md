@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0 (build 4)
+
+What to Test: The iPhone app can now send recordings straight to your NAS while it charges. Open Daybook on your iPhone, tap NAS, enter the NAS folder address, user name and password, and tap Connect. Check that the PC key code matches the one your PC printed. Recordings are locked to your PC's key before they leave the phone. The watch also keeps a "not saving" warning on screen if a save fails.
+
 ## 0.3.0 (build 3)
 
 What to Test: Tap Keep this conversation on the main screen during a talk you want to save. It marks 15 minutes before and after, and your PC keeps those recordings past the 30-day delete; the mark goes to your iPhone with the audio when the watch charges. Battery numbers no longer count time when a call or Siri had stopped the mic, a failed save now shows on screen, and Delete removes audio that was still being written.
