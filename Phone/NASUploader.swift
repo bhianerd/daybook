@@ -145,6 +145,11 @@ final class NASUploader: ObservableObject {
                     try await put(sealed, path: "\(day)/\(name).dbk2")
                     try fm.removeItem(at: local)
                     sent += 1
+                } else if name.range(of: DayContext.pattern, options: .regularExpression) != nil {
+                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: recipient)
+                    try await makeFolder("context")
+                    try await put(sealed, path: "context/\(name).dbk2")
+                    try fm.removeItem(at: local)
                 } else if let arrived = PlaceFile.arrival(name) {
                     let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: recipient)
                     let day = dayFormat.string(from: arrived)
@@ -220,6 +225,7 @@ final class NASUploader: ObservableObject {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskID, using: nil) { task in
             guard let task = task as? BGProcessingTask else { return }
             let work = Task { @MainActor in
+                await DayContext.shared.write(to: folder)
                 await NASUploader.shared.uploadAll(from: folder)
                 task.setTaskCompleted(success: true)
                 NASUploader.scheduleBackgroundTask()

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0 (build 8)
+
+What to Test: Open Daybook on your iPhone. It asks once for everything it uses: location (choose Always), calendar, Health (workouts) and photos. Say yes to each. The Day context section then shows the last day it saved. Your day log gets your calendar events, workouts and the times you took photos (never the photos themselves), locked to your PC's key with the audio.
+
 ## 0.7.0 (build 7)
 
 What to Test: The iPhone app can now note the places you spend time at, for your day log. Open Daybook on the iPhone, allow location, and choose Always when iOS asks. Go somewhere for 15 minutes or more, then check the Places line in the app shows the last place. Places go to your NAS with the audio, locked to your PC's key, and your PC adds a Places section to the day's transcript.

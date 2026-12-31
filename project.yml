@@ -7,8 +7,8 @@ options:
     watchOS: "10.0"
 settings:
   base:
-    MARKETING_VERSION: "0.7.0"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "0.8.0"
+    CURRENT_PROJECT_VERSION: "8"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: KDH8H294B2
     CODE_SIGN_STYLE: Automatic
@@ -19,6 +19,8 @@ targets:
     sources:
       - path: Phone
       - path: Core/Sources/DaybookCore
+    entitlements:
+      path: Phone/DaybookPhone.entitlements
     info:
       path: Phone/Info.plist
       properties:
@@ -32,6 +34,9 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [processing]
         BGTaskSchedulerPermittedIdentifiers: [com.abhikamboji.daybook.nasupload]
+        NSCalendarsFullAccessUsageDescription: Daybook adds your calendar events to your day log, so your diary knows what each conversation was part of.
+        NSHealthShareUsageDescription: Daybook adds your workouts to your day log.
+        NSPhotoLibraryUsageDescription: Daybook notes when you took photos (just the times, never the photos) for your day log.
         NSLocationWhenInUseUsageDescription: Daybook notes the places you spend time at, for context in your day log.
         NSLocationAlwaysAndWhenInUseUsageDescription: Daybook notes the places you spend time at, even when the app is closed, for context in your day log. Only your PC can read them.
         # Plain http only to Tailscale names (the tunnel itself is encrypted); https elsewhere.

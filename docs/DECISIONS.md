@@ -64,3 +64,7 @@ Abs wants recording to follow when he wears the watch, not run forever. watchOS 
 ## Places from the iPhone (0.7.0)
 
 For day-log context, the iPhone logs visits with Core Location's visit monitoring (low power, no continuous GPS) and names them with Apple's reverse geocoder. Each visit is a small JSON file sealed to the PC's key with the audio and uploaded to `places/<day>/` on the NAS; the PC pipeline adds a Places section and deletes place files after 30 days. Coordinates are rounded to about 10 m. Text messages aren't added here: his Notion journal already includes his iMessages, and the diary step builds on the journal.
+
+## Calendar, workouts and photo times (0.8.0)
+
+On first open the iPhone app asks for location, calendar, Health (workouts only, read) and photos together, per Abs's ask-everything-up-front preference. Once a day (and on each open) it writes `context-YYYY-MM-DD.json` with event titles/times/locations, workout type and length, and photo creation times only, sealed to the PC's key and uploaded with the audio. HealthKit needs an entitlement, so the iPhone app now has `Phone/DaybookPhone.entitlements`, and the cloud upload workflow turns on the HealthKit capability for the App ID.

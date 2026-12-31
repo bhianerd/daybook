@@ -6,6 +6,7 @@ struct DaybookPhoneApp: App {
     @StateObject private var inbox = PhoneInbox.shared
     @StateObject private var nas = NASUploader.shared
     @StateObject private var places = PlaceLogger.shared
+    @StateObject private var context = DayContext.shared
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -17,13 +18,19 @@ struct DaybookPhoneApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PhoneView().environmentObject(inbox).environmentObject(nas).environmentObject(places)
+            PhoneView().environmentObject(inbox).environmentObject(nas).environmentObject(places).environmentObject(context)
         }
         .onChange(of: phase) { _, newPhase in
             switch newPhase {
             case .active:
+                // Every permission Daybook needs, asked together on first open.
                 places.askIfNeeded()
-                Task { await nas.uploadAll(from: inbox.audioDir); inbox.refresh() }
+                Task {
+                    await context.askAllOnce()
+                    await context.write(to: inbox.audioDir)
+                    await nas.uploadAll(from: inbox.audioDir)
+                    inbox.refresh()
+                }
             case .background:
                 NASUploader.scheduleBackgroundTask()
             default:
@@ -139,6 +146,7 @@ struct PhoneView: View {
     @EnvironmentObject private var inbox: PhoneInbox
     @EnvironmentObject private var nas: NASUploader
     @EnvironmentObject private var places: PlaceLogger
+    @EnvironmentObject private var context: DayContext
     @State private var confirmDelete = false
 
     var body: some View {
@@ -168,6 +176,14 @@ struct PhoneView: View {
                     Text("Places")
                 } footer: {
                     Text("Where you spent time and for how long, for the day log. Locked to your PC's key with the audio, and deleted after 30 days like it.")
+                }
+                Section {
+                    Toggle("Add calendar, workouts and photo times", isOn: $context.enabled)
+                    if let d = context.lastWritten { Text("Last saved for \(d)").font(.footnote).foregroundStyle(.secondary) }
+                } header: {
+                    Text("Day context")
+                } footer: {
+                    Text("Event names and times, workout types and lengths, and when you took photos (never the photos). Locked to your PC's key with the audio.")
                 }
                 Section("Audio from the watch") {
                     Text("\(inbox.chunkCount) chunks, \(String(format: "%.1f", inbox.totalMB)) MB")
