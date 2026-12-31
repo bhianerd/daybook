@@ -1,0 +1,73 @@
+# Uploads a build to TestFlight from GitHub's Mac (scripts/release.sh --cloud runs this).
+# Needs the ASC_AUTH secret in the "testflight" environment: JSON with key_id, issuer_id,
+# team_id and private_key (the AuthKey .p8 text). Same layout as Abs's Gambit repo.
+name: TestFlight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: daybook-testflight
+  cancel-in-progress: false
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/master'
+    environment: testflight
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Apple authentication
+        env:
+          ASC_AUTH: ${{ secrets.ASC_AUTH }}
+        run: |
+          test -n "$ASC_AUTH" || { echo "::error::The ASC_AUTH secret isn't set for this repo"; exit 1; }
+          umask 077
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          config = json.loads(os.environ["ASC_AUTH"])
+          keyid, issuer, team = config["key_id"], config["issuer_id"], config["team_id"]
+          assert re.fullmatch(r"[A-Z0-9]{10}", keyid)
+          assert re.fullmatch(r"[A-Fa-f0-9-]{36}", issuer)
+          assert re.fullmatch(r"[A-Z0-9]{10}", team)
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "asc"
+          root.mkdir(mode=0o700, exist_ok=True)
+          key = root / f"AuthKey_{keyid}.p8"
+          key.write_text(config["private_key"].strip() + "\n")
+          key.chmod(0o600)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              for name, value in {"ASC_KEY_ID": keyid, "ASC_ISSUER": issuer, "APPLE_TEAM": team, "ASC_KEY_PATH": str(key)}.items():
+                  print(f"::add-mask::{value}")
+                  print(f"{name}={value}", file=env)
+          PY
+      - name: Make the Xcode project
+        run: scripts/gen.sh
+      - name: Archive without development signing
+        run: |
+          xcodebuild -project Daybook.xcodeproj -scheme Daybook -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Daybook.xcarchive \
+            DEVELOPMENT_TEAM="$APPLE_TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGNING_ALLOWED=NO archive
+      - name: Ad-hoc sign the bundles so export can re-sign them
+        run: |
+          app="build/Daybook.xcarchive/Products/Applications/Daybook.app"
+          for bundle in "$app/Watch/DaybookWatch.app" "$app"; do
+            identifier=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$bundle/Info.plist")
+            codesign --force --sign - --identifier "$identifier" "$bundle"
+          done
+      - name: Upload to TestFlight
+        run: |
+          python3 - <<'PY'
+          import os, plistlib
+          with open("build/ExportOptions.plist", "wb") as f:
+              plistlib.dump({"method": "app-store-connect", "destination": "upload", "teamID": os.environ["APPLE_TEAM"],
+                             "signingStyle": "automatic", "uploadSymbols": False}, f)
+          PY
+          xcodebuild -exportArchive -archivePath build/Daybook.xcarchive \
+            -exportOptionsPlist build/ExportOptions.plist -exportPath build/export \
+            -allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY_PATH" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER"
+      - name: Remove Apple key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"

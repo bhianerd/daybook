@@ -1,0 +1,58 @@
+# Builds both apps and runs the scripted watch simulator test (fake microphone).
+# This repo is private, so macOS minutes come out of the free monthly allowance at
+# 10x: it runs on pull requests that touch the apps, and by hand.
+name: Watch app
+on:
+  pull_request:
+    paths: [Watch/**, Phone/**, Core/Sources/**, WatchUITests/**, project.yml, .github/workflows/watch.yml]
+  workflow_dispatch:
+concurrency:
+  group: watch-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - name: Make the Xcode project
+        run: scripts/gen.sh
+      - name: Pick a watch simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          watches = [(rt, dev) for rt, devs in d.items() if "watchOS" in rt for dev in devs if "Apple Watch" in dev["name"]]
+          watches.sort(key=lambda x: x[0])
+          print(watches[-1][1]["udid"] if watches else "")')
+          test -n "$id" || { xcrun simctl list runtimes; echo "::error::No watch simulator on this runner"; exit 1; }
+          echo "WATCH_SIM=$id" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep "$id"
+      - name: Run the watch UI test on the simulator
+        run: |
+          xcodebuild -project Daybook.xcodeproj -scheme DaybookWatch -destination "id=$WATCH_SIM" \
+            -resultBundlePath build/watch-tests.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Build the iPhone app with the watch app inside (unsigned)
+        run: |
+          xcodebuild -project Daybook.xcodeproj -scheme Daybook -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/Derived CODE_SIGNING_ALLOWED=NO build
+          app=build/Derived/Build/Products/Release-iphoneos/Daybook.app
+          test -d "$app/Watch/DaybookWatch.app" || { find "$app" -maxdepth 3; echo "::error::Watch app isn't embedded"; exit 1; }
+          /usr/libexec/PlistBuddy -c 'Print UIBackgroundModes' "$app/Watch/DaybookWatch.app/Info.plist"
+      - name: Keep the test screenshots
+        if: always()
+        run: |
+          mkdir -p build/shots
+          xcrun xcresulttool export attachments --path build/watch-tests.xcresult --output-path build/shots 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: watch-test-screenshots
+          path: build/shots
+          retention-days: 7
+          if-no-files-found: ignore
