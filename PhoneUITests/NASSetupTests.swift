@@ -11,11 +11,12 @@ final class NASSetupTests: XCTestCase {
     func testNASWorksOnItsOwnEndToEnd() throws {
         try setToy("test-short-head.txt", "off")
         let app = XCUIApplication()
-        app.launchArguments = ["-DaybookNoPrompts", "YES", "-DaybookResetNAS", "YES", "-DaybookSampleClips", "YES"]
+        app.launchArguments = ["-DaybookNoPrompts", "YES", "-DaybookResetNAS", "YES", "-DaybookSampleClips", "YES",
+                               "-DaybookSkipOnboarding", "YES"]
         app.launch()
-        let headline = app.descendants(matching: .any)["nasHeadline"]
+        let headline = app.buttons["homeStatus"]
         XCTAssertTrue(headline.waitForExistence(timeout: 15), "screen was:\n\(app.debugDescription)")
-        XCTAssertTrue(headline.label.contains("Not set up: add the NAS address"), "got: \(headline.label)")
+        XCTAssertTrue(headline.label.contains("Tap to set up your NAS"), "got: \(headline.label)")
         headline.tap()
 
         // 1. Nothing listening at that address.
@@ -73,18 +74,20 @@ final class NASSetupTests: XCTestCase {
         // 7. The main screen says where the audio is.
         for _ in 0..<4 where !app.navigationBars.buttons.element(boundBy: 0).isHittable { app.swipeDown() }
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(waitFor(headline, contains: "Connected", timeout: 10), "main screen got: \(headline.label)")
+        XCTAssertTrue(waitFor(headline, contains: "All saved to your NAS", timeout: 10), "home got: \(headline.label)")
+        shot(app, "home after upload")
+        app.buttons["settings"].tap()
         let audio = app.descendants(matching: .any)["nasAudioLine"]
         XCTAssertTrue(waitFor(audio, contains: "0 recordings on this iPhone waiting, 2 sent to the NAS", timeout: 10),
                       "got: \(audio.label)")
-        shot(app, "main screen")
+        shot(app, "iphone settings")
 
         // 8. Reopening keeps it (and updating keeps the address, password and key).
         app.terminate()
-        app.launchArguments = ["-DaybookNoPrompts", "YES"]
+        app.launchArguments = ["-DaybookNoPrompts", "YES", "-DaybookSkipOnboarding", "YES"]
         app.launch()
         XCTAssertTrue(headline.waitForExistence(timeout: 15))
-        XCTAssertTrue(waitFor(headline, contains: "Connected", timeout: 15), "after reopening: \(headline.label)")
+        XCTAssertTrue(waitFor(headline, contains: "All saved to your NAS", timeout: 15), "after reopening: \(headline.label)")
     }
 
     /// Writes a small file to the stand-in NAS (test switches and the pairing code).

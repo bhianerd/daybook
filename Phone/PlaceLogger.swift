@@ -35,6 +35,9 @@ final class PlaceLogger: NSObject, ObservableObject, CLLocationManagerDelegate {
     }
 
     /// Asks for location once, up front, with the app's other permissions.
+    /// Whether location has been asked for (whatever the answer).
+    var asked: Bool { manager.authorizationStatus != .notDetermined }
+
     func askIfNeeded() {
         guard enabled else { return }
         switch manager.authorizationStatus {

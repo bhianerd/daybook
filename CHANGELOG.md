@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0 (build 14)
+
+What to Test: A simpler Daybook. On the watch: one big Start/Stop button with what it's doing under it, Send to iPhone, and Keep this conversation only while recording; everything else is in Settings, with the battery test under Testing. On the iPhone: your recordings by day, in stretches of time (tap one to play it), with one line on top saying whether everything is saved to your NAS. Settings is behind the gear. When you open the iPhone app after updating, a short setup shows only what's left: try the watch once (record a few words, tap Send to iPhone, then play it right there). Settings > Run setup again shows all of it.
+
 ## 0.10.1 (build 13)
 
 What to Test: The NAS now works on its own, with no PC. Open Daybook on the iPhone: it makes its own recording key, checks the NAS sign-in and shows "Connected: recordings go to the NAS while the iPhone charges", or the plain reason it can't sign in (wrong password, folder not found, or Tailscale off). Under it you see how many recordings are on the iPhone waiting and how many have gone to the NAS. Tap Send to the NAS now to send without the charger. Your PC is only needed later for transcripts: Pair your PC on the NAS screen gives a one-time code for it.

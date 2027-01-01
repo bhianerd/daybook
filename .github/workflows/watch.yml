@@ -6,11 +6,16 @@ on:
   pull_request:
     paths: [Watch/**, Phone/**, Core/Sources/**, WatchUITests/**, PhoneUITests/**, project.yml, .github/workflows/watch.yml]
   workflow_dispatch:
+    inputs:
+      screenshots:
+        description: Also push the test screenshots to the ci-screenshots branch
+        type: boolean
+        default: false
 concurrency:
   group: watch-${{ github.ref }}
   cancel-in-progress: true
 permissions:
-  contents: read
+  contents: write  # only used to push test screenshots when asked (workflow_dispatch)
 jobs:
   build-and-test:
     runs-on: macos-26
@@ -80,3 +85,14 @@ jobs:
           path: build/shots
           retention-days: 7
           if-no-files-found: ignore
+      - name: Push the test screenshots to the ci-screenshots branch
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd build/shots
+          git init -q -b ci-screenshots
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "Test screenshots for ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots
+

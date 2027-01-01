@@ -379,3 +379,33 @@ final class NASStatusTests: XCTestCase {
         XCTAssertEqual(NASStatus.audioLine(onIPhone: 133, sentToNAS: 2), "133 recordings on this iPhone waiting, 2 sent to the NAS")
     }
 }
+
+final class StretchTests: XCTestCase {
+    func testClipsCloseTogetherMakeOneStretch() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let clips = [
+            Stretch.Clip(name: "c", start: t0.addingTimeInterval(600), seconds: 30),  // 10 min later: new stretch
+            Stretch.Clip(name: "a", start: t0, seconds: 90),
+            Stretch.Clip(name: "b", start: t0.addingTimeInterval(150), seconds: 60),  // 60 s after a ends
+        ]
+        let s = Stretch.group(clips)
+        XCTAssertEqual(s.map { $0.clips.map(\.name) }, [["a", "b"], ["c"]])
+        XCTAssertEqual(s[0].seconds, 150)
+        XCTAssertEqual(s[0].end, t0.addingTimeInterval(210))
+        XCTAssertEqual(Stretch.length(40), "40 seconds")
+        XCTAssertEqual(Stretch.length(23 * 60), "23 minutes")
+        XCTAssertEqual(Stretch.length(95 * 60), "1 hour 35 min")
+    }
+
+    func testHomeStatusLine() {
+        var nas = NASStatus()
+        XCTAssertTrue(HomeStatus.line(nas: nas, waitingSeconds: 0, waitingClips: 0).needsYou)
+        nas.hasAddress = true; nas.hasUser = true; nas.hasPassword = true; nas.signIn = .ok; nas.keyReady = true
+        XCTAssertEqual(HomeStatus.line(nas: nas, waitingSeconds: 0, waitingClips: 0).text, "All saved to your NAS")
+        XCTAssertTrue(HomeStatus.line(nas: nas, waitingSeconds: 720, waitingClips: 5).text.hasPrefix("12 minutes waiting to upload"))
+        nas.signIn = .failed("the NAS didn't accept the user name or password")
+        let bad = HomeStatus.line(nas: nas, waitingSeconds: 0, waitingClips: 0)
+        XCTAssertTrue(bad.needsYou)
+        XCTAssertTrue(bad.text.contains("didn't accept"))
+    }
+}
