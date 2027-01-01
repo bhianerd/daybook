@@ -24,11 +24,33 @@ public struct BatteryReport: Equatable, Sendable {
     public var resumesFailed = 0
     public var firstBattery: Float?
     public var lastBattery: Float?
+    /// The smallest battery drop seen between two readings, in percentage points: how
+    /// finely this watch reports its battery (often 5 on older watches). Nil if no drop yet.
+    public var resolution: Double?
+    /// True when the report covers only the latest one-tap test, not the whole log.
+    public var latestTestOnly = false
 
     public init() {}
 
-    public init(events: [LogEvent]) {
+    public init(events allEvents: [LogEvent]) {
         self.init()
+        // Only the latest one-tap test, if there was one: older runs of the same step
+        // (manual tries, earlier builds) would otherwise be added in.
+        let sorted = allEvents.sorted(by: { $0.t < $1.t })
+        var events = sorted
+        if let i = sorted.lastIndex(where: { $0.kind == .note && ($0.detail ?? "").hasPrefix("auto test started") }) {
+            events = Array(sorted[i...])
+            latestTestOnly = true
+        }
+        var previousLevel: Float?
+        for e in events {
+            guard let b = e.battery else { continue }
+            if let p = previousLevel, p > b {
+                let drop = (Double(p - b) * 100).rounded()
+                if drop > 0 { resolution = min(resolution ?? drop, drop) }
+            }
+            previousLevel = b
+        }
         var recording = false
         var step = "unlabelled"
         var mode = "all"
@@ -63,7 +85,7 @@ public struct BatteryReport: Equatable, Sendable {
 
         func label() -> String { step == "unlabelled" ? "\(mode == "speech" ? "Speech only" : "All audio")" : step }
 
-        for e in events.sorted(by: { $0.t < $1.t }) {
+        for e in events {
             if let b = e.battery {
                 if firstBattery == nil { firstBattery = b }
                 lastBattery = b
@@ -127,16 +149,32 @@ public struct BatteryReport: Equatable, Sendable {
         steps = stepOrder.compactMap { totals[$0] }
     }
 
+    /// All steps together: points used, hours, and the rate. Each step's run can be off by
+    /// up to one resolution step at each end, so short steps alone say little.
+    public var pooled: (used: Double, hours: Double, perHour: Double?) {
+        let used = steps.reduce(0) { $0 + $1.used }
+        let hours = steps.reduce(0) { $0 + $1.hours }
+        return (used, hours, hours >= 0.05 ? used / hours : nil)
+    }
+
     /// A short plain-text summary for the watch and iPhone screens.
     public var summary: String {
         var lines: [String] = []
+        let step = resolution ?? 1
         for s in steps {
             let lp = s.lowPowerSeen == [true] ? ", Low Power on" : s.lowPowerSeen == [false] ? ", Low Power off" : ""
-            if let p = s.perHour {
-                lines.append("\(s.name)\(lp): \(String(format: "%.1f", p))% an hour over \(String(format: "%.1f", s.hours)) h")
-            } else {
+            if s.perHour == nil {
                 lines.append("\(s.name)\(lp): not enough time yet")
+            } else if s.used < step {
+                // A per-hour rate here would be 0.0%, which only means no battery step was crossed.
+                lines.append("\(s.name)\(lp): under the watch's \(Int(step))% step over \(String(format: "%.1f", s.hours)) h, too short to measure")
+            } else if let p = s.perHour {
+                lines.append("\(s.name)\(lp): about \(String(format: "%.0f", p))% an hour over \(String(format: "%.1f", s.hours)) h (used \(Int(s.used.rounded())) points)")
             }
+        }
+        if steps.count > 1, let p = pooled.perHour {
+            let spread = step * Double(steps.count) / pooled.hours
+            lines.append(String(format: "All steps: about %.1f%% an hour (give or take %.1f) over %.1f h", p, spread, pooled.hours))
         }
         lines.append(String(format: "Recorded %.1f h, saved %.1f h of audio in %d chunks", recordingHours, savedAudioHours, chunks))
         lines.append(String(format: "Gaps: %d (%.0f s). Interruptions: %d. Auto-resume worked %d, failed %d", gaps, gapSeconds, interruptions, resumesOK, resumesFailed))

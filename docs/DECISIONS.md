@@ -68,3 +68,7 @@ For day-log context, the iPhone logs visits with Core Location's visit monitorin
 ## Calendar, workouts and photo times (0.8.0)
 
 On first open the iPhone app asks for location, calendar, Health (workouts only, read) and photos together, per Abs's ask-everything-up-front preference. Once a day (and on each open) it writes `context-YYYY-MM-DD.json` with event titles/times/locations, workout type and length, and photo creation times only, sealed to the PC's key and uploaded with the audio. HealthKit needs an entitlement, so the iPhone app now has `Phone/DaybookPhone.entitlements`, and the cloud upload workflow turns on the HealthKit capability for the App ID.
+
+## Plain widget, playback, honest battery summary (0.9.0)
+
+Abs didn't want the widget to show recording state or a timer, so it's a Daybook button that opens the app; the keychain-shared status is gone. The iPhone gets a Listen screen to play recordings still on the phone (ones sent to the NAS are locked to the PC's key). The first battery test showed 0.0% an hour for two steps next to 8% for others: the watch reported its battery in 5-point steps, so 35-minute steps mostly measure whether a step change happened to land inside them. The summary now covers only the latest one-tap test, says "too short to measure" when a step used less than one battery step, and adds a pooled rate with its margin.

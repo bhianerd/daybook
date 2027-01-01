@@ -163,7 +163,7 @@ final class LogAndReportTests: XCTestCase {
         XCTAssertEqual(r.interruptions, 1)
         XCTAssertEqual(r.resumesFailed, 1)
         XCTAssertEqual(r.recordingHours, 90.0 / 60, accuracy: 1e-6)  // the mic stopped at the interruption
-        XCTAssertTrue(r.summary.contains("10.0% an hour"))
+        XCTAssertTrue(r.summary.contains("about 10% an hour"), r.summary)
         XCTAssertEqual(TestStep.allCases.map(\.mode), [.listen, .gateOnly, .all, .speech, .speech])
     }
 
@@ -270,5 +270,39 @@ final class RecordingHoursTests: XCTestCase {
         XCTAssertEqual(AutoRecording.label(hour: 8), "8 AM")
         XCTAssertEqual(AutoRecording.label(hour: 12), "12 PM")
         XCTAssertEqual(AutoRecording.label(hour: 23), "11 PM")
+    }
+}
+
+final class BatteryReportResolutionTests: XCTestCase {
+    /// A watch that reports its battery in 5-point steps: a short step that crossed no
+    /// step change mustn't read as 0% an hour, and older runs before the latest one-tap
+    /// test are left out.
+    func testCoarseBatteryStepsAndLatestTestOnly() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ m: Double) -> Date { t0.addingTimeInterval(m * 60) }
+        var ev: [LogEvent] = [
+            // An old manual run of B that must not be counted.
+            LogEvent(t: at(-300), kind: .settings, detail: "step=B"),
+            LogEvent(t: at(-300), kind: .start, battery: 1.0, power: "unplugged"),
+            LogEvent(t: at(-200), kind: .battery, battery: 0.90, power: "unplugged"),
+            LogEvent(t: at(-199), kind: .pause, battery: 0.90, power: "unplugged"),
+            LogEvent(t: at(0), kind: .note, detail: "auto test started: 2 steps of 2100 s"),
+            LogEvent(t: at(0), kind: .settings, detail: "step=B"),
+            LogEvent(t: at(0), kind: .start, battery: 0.80, power: "unplugged"),
+        ]
+        for m in stride(from: 5.0, through: 35, by: 5) {
+            ev.append(LogEvent(t: at(m), kind: .battery, battery: 0.80, power: "unplugged"))
+        }
+        ev.append(LogEvent(t: at(35), kind: .settings, detail: "step=D"))
+        for (i, m) in stride(from: 35.0, through: 95, by: 5).enumerated() {
+            ev.append(LogEvent(t: at(m), kind: .battery, battery: i < 6 ? 0.80 : 0.75, power: "unplugged"))
+        }
+        let r = BatteryReport(events: ev)
+        XCTAssertTrue(r.latestTestOnly)
+        XCTAssertEqual(r.resolution, 5)
+        XCTAssertEqual(r.steps.map(\.name), ["B", "D"])
+        XCTAssertTrue(r.summary.contains("B: under the watch's 5% step"), r.summary)
+        XCTAssertTrue(r.summary.contains("All steps: about"), r.summary)
+        XCTAssertFalse(r.summary.contains("0.0% an hour"), r.summary)
     }
 }

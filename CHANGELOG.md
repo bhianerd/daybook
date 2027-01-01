@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0 (build 11)
+
+What to Test: On the iPhone, tap Listen to recordings to hear what the watch saved, newest first. Tap one to play; it carries on into the next one, and plays through the speaker even with the ringer off. The watch face widget is now just a Daybook button that opens the app, with no recording light or timer (you may need to add it to your face again). The battery test summary now covers only your latest run, skips steps too short for the watch's battery readings, and gives one combined figure.
+
 ## 0.8.2 (build 10)
 
 What to Test: Battery test results now reach the iPhone. Put the watch on its charger near your iPhone and open Daybook on the watch: the results go over by themselves, or tap Send results to iPhone on the Battery test screen. On the iPhone's NAS screen, type the password and tap Save: it says "Password saved". Connect now says "Waiting for your PC's key" if the NAS sign-in works but your PC hasn't shared its key yet. This build also has calendar, workouts and photo times from builds 8 and 9, which Apple turned back over a missing Health note.

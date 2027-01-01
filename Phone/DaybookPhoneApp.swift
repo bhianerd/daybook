@@ -187,6 +187,11 @@ struct PhoneView: View {
                 }
                 Section("Audio from the watch") {
                     Text("\(inbox.chunkCount) chunks, \(String(format: "%.1f", inbox.totalMB)) MB")
+                    NavigationLink {
+                        RecordingsView()
+                    } label: {
+                        Label("Listen to recordings", systemImage: "play.circle")
+                    }
                     if let t = inbox.lastReceived {
                         Text("Last received \(t.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
                     }
