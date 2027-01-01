@@ -319,7 +319,8 @@ final class NASUploader: ObservableObject {
     private func request(_ method: String, path: String, body: Data? = nil, headers: [String: String] = [:],
                          dest: Destination? = nil) async throws -> (Data, HTTPURLResponse) {
         let d = try dest ?? destination()
-        guard let url = URL(string: path, relativeTo: d.base) else { throw NASError.badURL }
+        // An empty path is the daybook folder itself (URL(string: "") is nil).
+        guard let url = path.isEmpty ? d.base : URL(string: path, relativeTo: d.base) else { throw NASError.badURL }
         var req = URLRequest(url: url, timeoutInterval: 60)
         req.httpMethod = method
         req.httpBody = body
