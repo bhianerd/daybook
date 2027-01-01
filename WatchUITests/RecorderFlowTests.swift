@@ -46,8 +46,10 @@ final class RecorderFlowTests: XCTestCase {
         for _ in 0..<3 where !settings.isHittable { app.swipeUp() }
         settings.tap()
         let open = app.buttons["batteryTest"]
-        XCTAssertTrue(open.waitForExistence(timeout: 10), "screen was:\n\(app.debugDescription)")
-        for _ in 0..<6 where !open.isHittable { app.swipeUp() }
+        // It's at the bottom of Settings, which only loads rows as they scroll into view.
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        for _ in 0..<8 where !(open.exists && open.isHittable) { app.swipeUp() }
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "screen was:\n\(app.debugDescription)")
         open.tap()
         let run = app.buttons["runAutoTest"]
         XCTAssertTrue(run.waitForExistence(timeout: 10))
