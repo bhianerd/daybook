@@ -202,7 +202,7 @@ final class NASUploader: ObservableObject {
         }
     }
 
-    static func fingerprint(of key: Data) -> String {
+    nonisolated static func fingerprint(of key: Data) -> String {
         let hex = SHA256.hash(data: key).map { String(format: "%02X", $0) }.joined().prefix(12)
         return stride(from: 0, to: 12, by: 4).map { i in
             String(hex[hex.index(hex.startIndex, offsetBy: i)..<hex.index(hex.startIndex, offsetBy: i + 4)])
