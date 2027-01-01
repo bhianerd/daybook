@@ -5,8 +5,7 @@ import Foundation
 /// never look like "Not set up", and an upload attempt mustn't hide the sign-in result.
 public struct NASStatus: Codable, Equatable, Sendable {
     public enum SignIn: Codable, Equatable, Sendable {
-        /// Signed in; `keyOnNAS` says whether the PC's key file was there.
-        case ok(keyOnNAS: Bool)
+        case ok
         /// Couldn't sign in, with a plain reason.
         case failed(String)
     }
@@ -17,33 +16,35 @@ public struct NASStatus: Codable, Equatable, Sendable {
     /// The last sign-in check, and when. Nil until one has run for the current address.
     public var signIn: SignIn?
     public var checkedAt: Date?
-    /// A PC key fetched but not yet matched against the code the PC printed.
-    public var codeWaiting = false
-    /// The PC's key is confirmed for this address: uploads can run.
-    public var keyConfirmed = false
+    /// The iPhone's recording key is made and saved: uploads can run.
+    public var keyReady = false
+    /// Why the key couldn't be saved, if it couldn't.
+    public var keyError: String?
+    /// Whether the key is an iCloud Keychain item (it reaches a new iPhone only if
+    /// iCloud Keychain is on, which the app can't check).
+    public var keySynced = false
 
     public init() {}
 
     public var headline: String {
         if !hasAddress { return "Not set up: add the NAS address" }
         if !hasUser || !hasPassword { return "Add the NAS user name and password" }
-        if keyConfirmed { return "Ready: recordings go to the NAS while the iPhone charges" }
-        if codeWaiting { return "Signed in. Check the PC's code, then tap The codes match" }
+        if let keyError { return "Can't save the recording key: \(keyError)" }
         switch signIn {
         case nil:
             return "Password saved. Checking the sign-in…"
         case .failed(let why):
             return "Can't sign in to the NAS: \(why)"
-        case .ok(keyOnNAS: false):
-            return "Signed in to the NAS. Waiting for your PC's key"
-        case .ok(keyOnNAS: true):
-            return "Signed in. Your PC's key is on the NAS: tap Connect to check its code"
+        case .ok:
+            return keyReady ? "Connected: recordings go to the NAS while the iPhone charges"
+                            : "Signed in. Setting up the recording key…"
         }
     }
 
     /// Whether the headline is a problem, for the warning color.
     public var isProblem: Bool {
-        if case .failed = signIn, !keyConfirmed { return true }
+        if keyError != nil { return true }
+        if case .failed = signIn { return true }
         return false
     }
 

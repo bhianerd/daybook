@@ -217,6 +217,10 @@ struct PhoneView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("nasAudioLine")
                     if nas.isSetUp {
+                        Button("Send to the NAS now") {
+                            Task { await nas.uploadAll(from: inbox.audioDir, manual: true); inbox.refresh() }
+                        }
+                        .disabled(nas.busy || inbox.chunkCount == 0)
                         if let last = nas.lastUpload {
                             Text("Last sent \(last.formatted(date: .abbreviated, time: .shortened)). \(nas.status)")
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -231,7 +235,7 @@ struct PhoneView: View {
                 } header: {
                     Text("Places")
                 } footer: {
-                    Text("Where you spent time and for how long, for the day log. Locked to your PC's key with the audio, and deleted after 30 days like it.")
+                    Text("Where you spent time and for how long, for the day log. Locked with the audio's key, and deleted after 30 days like it.")
                 }
                 Section {
                     Toggle("Add calendar, workouts and photo times", isOn: $context.enabled)
@@ -239,7 +243,7 @@ struct PhoneView: View {
                 } header: {
                     Text("Day context")
                 } footer: {
-                    Text("Event names and times, workout types and lengths, and when you took photos (never the photos). Locked to your PC's key with the audio.")
+                    Text("Event names and times, workout types and lengths, and when you took photos (never the photos). Locked with the audio's key.")
                 }
                 Section("Audio from the watch") {
                     Text("\(inbox.chunkCount) chunks, \(String(format: "%.1f", inbox.totalMB)) MB")
@@ -330,29 +334,42 @@ struct NASSettingsView: View {
             } header: {
                 Text("WebDAV folder on the NAS")
             } footer: {
-                Text("Recordings are locked to your PC's key before they leave this iPhone, so the NAS only stores scrambled files.")
+                Text("Recordings are locked with this iPhone's own key before they leave it, so the NAS only stores scrambled files. Your PC isn't needed for this.")
             }
             Section {
-                Button("Connect and get the PC's key") {
-                    if !password.isEmpty { savePassword() }
-                    Task { await nas.connect() }
-                }
-                .disabled(nas.busy || nas.settings.baseURL.isEmpty || !nas.hasPassword && password.isEmpty)
-                if nas.settings.baseURL.isEmpty {
-                    Text("Enter the NAS address above first.").font(.footnote).foregroundStyle(.secondary)
-                }
-                if let fp = nas.pendingFingerprint {
-                    LabeledContent("Code from the NAS", value: fp)
-                    Button("The codes match") { nas.confirmKey() }
-                } else if let fp = nas.fingerprint {
-                    LabeledContent("PC key code", value: fp)
-                }
                 Button("Send to the NAS now") {
                     Task { await nas.uploadAll(from: inbox.audioDir, manual: true); inbox.refresh() }
                 }
                 .disabled(nas.busy || !nas.isSetUp)
+                .accessibilityIdentifier("sendToNAS")
             } footer: {
-                Text(nas.status)
+                Text(nas.status).accessibilityIdentifier("nasUploadNote")
+            }
+            Section {
+                if let fp = nas.fingerprint {
+                    LabeledContent("Key code", value: fp)
+                }
+                Text(nas.state.keySynced
+                     ? "Saved in your iCloud Keychain, so it reaches a new iPhone if iCloud Keychain is on (Settings > your name > iCloud > Passwords and Keychain). If it's off, the key is only on this iPhone until you pair your PC."
+                     : "Saved on this iPhone only. Pair your PC to keep a second copy.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } header: {
+                Text("Recording key")
+            }
+            Section {
+                Button("Pair your PC") { Task { await nas.pairPC() } }
+                    .disabled(nas.busy || !nas.isSetUp)
+                    .accessibilityIdentifier("pairPC")
+                if let code = nas.pairingCode {
+                    LabeledContent("Pairing code", value: code)
+                        .accessibilityIdentifier("pairingCode")
+                    Text("On your PC, run daybook pair followed by this code. The PC then shows the same key code as above. The code works once.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Your PC (for transcripts, later)")
+            } footer: {
+                Text("Only needed when you set up transcripts. Pairing puts a locked copy of the key on the NAS for your PC, which deletes it once paired.")
             }
         }
         .navigationTitle("NAS")

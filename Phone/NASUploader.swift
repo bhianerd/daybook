@@ -6,9 +6,10 @@ import UIKit
 
 /// Moves recordings from this iPhone straight to the NAS, while it's charging.
 ///
-/// Each file is sealed to the PC's public key before it leaves the phone (X25519 +
-/// HKDF-SHA256 + AES-256-GCM, the ".dbk2" format the PC pipeline opens), so the NAS
-/// and the network only ever hold ciphertext and only the PC can open the audio.
+/// Each file is sealed to the iPhone's own recording key before it leaves the phone
+/// (X25519 + HKDF-SHA256 + AES-256-GCM, the ".dbk2" format the PC pipeline opens), so
+/// the NAS and the network only ever hold ciphertext. The NAS needs nothing from the PC:
+/// the PC gets the key later, once, with a pairing code (RecordingKey).
 /// Upload is WebDAV (Synology's WebDAV Server), normally over Tailscale. A local copy
 /// is deleted only after the NAS reports the uploaded file at its full size.
 @MainActor
@@ -29,7 +30,11 @@ final class NASUploader: ObservableObject {
             refreshState()
         }
     }
+    /// The recording key's code, for checking the PC got the same key when paired.
     @Published private(set) var fingerprint: String?
+    @Published private(set) var keyError: String?
+    /// Shown once after "Pair your PC": the one-time code to type on the PC.
+    @Published private(set) var pairingCode: String?
     @Published private(set) var status = "Not set up"
     @Published private(set) var lastUpload: Date?
     @Published private(set) var busy = false
@@ -57,20 +62,23 @@ final class NASUploader: ObservableObject {
         s.hasUser = !settings.username.trimmingCharacters(in: .whitespaces).isEmpty
         s.hasPassword = hasPassword
         s.signIn = signIn
-        s.codeWaiting = pendingFingerprint != nil
-        s.keyConfirmed = isSetUp
+        s.keyReady = publicKey != nil
+        s.keyError = keyError
+        s.keySynced = publicKey != nil && RecordingKey.isSynchronizable()
         state = s
     }
 
+    /// The recording key's public half: all an upload needs (the private half stays in the keychain).
     private var publicKey: Data? {
-        get { UserDefaults.standard.data(forKey: "nas.publicKey") }
-        set { UserDefaults.standard.set(newValue, forKey: "nas.publicKey") }
+        get { UserDefaults.standard.data(forKey: "nas.recordingPublicKey") }
+        set { UserDefaults.standard.set(newValue, forKey: "nas.recordingPublicKey") }
     }
 
     private init() {
         // iPhone UI test: start from a clean NAS setup (-DaybookResetNAS YES).
         if UserDefaults.standard.bool(forKey: "DaybookResetNAS") {
-            for k in ["nas.settings", "nas.publicKey", "nas.keyURL", "nas.signIn", "nas.checkedAt", "nas.sentCount", "nas.lastUpload"] {
+            for k in ["nas.settings", "nas.publicKey", "nas.keyURL", "nas.recordingPublicKey", "nas.signIn",
+                      "nas.checkedAt", "nas.sentCount", "nas.lastUpload"] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             SecItemDelete([kSecClass as String: kSecClassGenericPassword,
@@ -82,10 +90,11 @@ final class NASUploader: ObservableObject {
         } else {
             settings = Settings()
         }
-        if let pk = UserDefaults.standard.data(forKey: "nas.publicKey") {
-            fingerprint = Self.fingerprint(of: pk)
-            status = "Ready"
-        }
+        // Builds before 0.10.1 waited for a key from the PC. Nothing was ever locked to one
+        // on this iPhone unless it was confirmed, and the iPhone's own key replaces it.
+        UserDefaults.standard.removeObject(forKey: "nas.publicKey")
+        UserDefaults.standard.removeObject(forKey: "nas.keyURL")
+        if let pk = publicKey { fingerprint = Self.fingerprint(of: pk) }
         lastUpload = UserDefaults.standard.object(forKey: "nas.lastUpload") as? Date
         UIDevice.current.isBatteryMonitoringEnabled = true
         refreshState()
@@ -95,20 +104,32 @@ final class NASUploader: ObservableObject {
         UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: "nas.settings")
     }
 
-    /// The NAS folder the confirmed key came from. A key only counts for that folder, so
-    /// changing the address means connecting (and checking the code) again.
-    private var keyURL: String? {
-        get { UserDefaults.standard.string(forKey: "nas.keyURL") }
-        set { UserDefaults.standard.set(newValue, forKey: "nas.keyURL") }
-    }
     private var trimmedURL: String { settings.baseURL.trimmingCharacters(in: .whitespaces) }
 
-    var isSetUp: Bool { publicKey != nil && !trimmedURL.isEmpty && keyURL == trimmedURL }
+    /// Address, user name, password and the recording key saved: uploads can run.
+    var isSetUp: Bool {
+        publicKey != nil && !trimmedURL.isEmpty && hasPassword
+            && !settings.username.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
-    /// A key fetched from the NAS but not yet checked against the code the PC printed.
-    @Published private(set) var pendingFingerprint: String?
-    private var pendingKey: Data?
-    private var pendingURL: String?
+    /// Makes (or finds) the recording key and keeps its public half for uploads. Called
+    /// before anything is sealed; a failure blocks uploads and shows on screen.
+    @discardableResult
+    func ensureKey() -> Bool {
+        do {
+            let key = try RecordingKey.loadOrCreate()
+            let pub = key.publicKey.rawRepresentation
+            if publicKey != pub { publicKey = pub }
+            fingerprint = Self.fingerprint(of: pub)
+            keyError = nil
+            refreshState()
+            return true
+        } catch {
+            keyError = error.localizedDescription
+            refreshState()
+            return false
+        }
+    }
 
     var onCharger: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
 
@@ -127,10 +148,11 @@ final class NASUploader: ObservableObject {
     }
 
     /// Checks the address, user name and password by themselves: asks the NAS for the
-    /// daybook folder (WebDAV PROPFIND), then whether the PC's key file is there yet. The
+    /// daybook folder (WebDAV PROPFIND). The
     /// result stays on the main screen until the next check.
     func checkSignIn() async {
         guard !trimmedURL.isEmpty, hasPassword else { refreshState(); return }
+        ensureKey()
         do {
             let (_, resp) = try await request("PROPFIND", path: "", headers: ["Depth": "0"])
             guard [200, 207].contains(resp.statusCode) else {
@@ -138,8 +160,7 @@ final class NASUploader: ObservableObject {
                 refreshState()
                 return
             }
-            let (_, key) = try await request("HEAD", path: "daybook-public-key.txt")
-            signIn = .ok(keyOnNAS: key.statusCode == 200)
+            signIn = .ok
         } catch NASError.auth {
             signIn = .failed(NASStatus.reason(httpStatus: 401))
         } catch NASError.badURL {
@@ -162,39 +183,22 @@ final class NASUploader: ObservableObject {
         return String(decoding: d, as: UTF8.self)
     }
 
-    // MARK: setup
+    // MARK: pairing the PC
 
-    /// Fetches the PC's public key (daybook-public-key.txt, written by `daybook keys`) from the
-    /// vault on the NAS, and checks its fingerprint matches the one written next to it.
-    func connect() async {
+    /// Writes the recording key to the NAS locked with a new one-time code, and shows the
+    /// code. On the PC, `daybook pair CODE` reads it, keeps the key and deletes the file.
+    func pairPC() async {
+        guard let key = RecordingKey.existing() else { status = "The recording key isn't set up yet."; return }
         busy = true
         defer { busy = false }
+        let code = RecordingKey.newPairingCode()
         do {
-            let (data, resp) = try await request("GET", path: "daybook-public-key.txt")
-            if resp.statusCode == 404 {
-                // Sign-in worked; the PC just hasn't put its key there yet.
-                signIn = .ok(keyOnNAS: false)
-                refreshState()
-                status = "Signed in to the NAS. Waiting for your PC's key: run `daybook keys` on your PC, then tap Connect again."
-                return
-            }
-            signIn = .ok(keyOnNAS: resp.statusCode == 200)
-            guard resp.statusCode == 200 else { throw NASError.http(resp.statusCode, "fetching the PC's key") }
-            let parts = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
-            guard parts.count == 3, parts[0] == "daybook-x25519", let pk = Data(base64Encoded: parts[1]), pk.count == 32,
-                  Self.fingerprint(of: pk) == parts[2] else { throw NASError.badKeyFile }
-            _ = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: pk)
-            // Not used until you confirm the code: a file on the NAS alone doesn't prove it's your PC's.
-            pendingKey = pk
-            pendingURL = trimmedURL
-            pendingFingerprint = parts[2]
-            refreshState()
-            status = "Check this code matches the one your PC printed, then tap The codes match."
+            let file = try RecordingKey.pairingFile(key: key, code: code)
+            try await put(file, path: RecordingKey.pairingFileName, try destination())
+            pairingCode = code
+            status = "On your PC, run: daybook pair \(code)"
         } catch {
-            if case NASError.auth = error { signIn = .failed(NASStatus.reason(httpStatus: 401)) }
-            else if (error as? URLError) != nil { signIn = .failed(NASStatus.reason(httpStatus: nil)) }
-            refreshState()
-            status = "Couldn't connect: \(error.localizedDescription)"
+            status = "Couldn't write the pairing file: \(error.localizedDescription)"
         }
     }
 
@@ -219,20 +223,6 @@ final class NASUploader: ObservableObject {
         return Data("DBK2".utf8) + ephPub + box.nonce.withUnsafeBytes { Data($0) } + box.ciphertext + box.tag
     }
 
-    /// The wearer checked the code against the PC: from now on recordings are sealed to this key.
-    func confirmKey() {
-        guard let pk = pendingKey, let url = pendingURL, url == trimmedURL else {
-            status = "The NAS address changed. Connect again."
-            return
-        }
-        publicKey = pk
-        keyURL = url
-        fingerprint = pendingFingerprint
-        pendingKey = nil; pendingURL = nil; pendingFingerprint = nil
-        refreshState()
-        status = "Ready"
-    }
-
     // MARK: upload
 
     /// Where one upload run goes, fixed when it starts so edits apply only to the next run.
@@ -250,7 +240,8 @@ final class NASUploader: ObservableObject {
     @discardableResult
     func uploadAll(from folder: URL, manual: Bool = false) async -> Int {
         // Not set up yet: leave the screen as it is (the sign-in result stays on show).
-        guard isSetUp, let recipient = publicKey, let dest = try? destination(recipient: recipient) else { return 0 }
+        guard isSetUp, ensureKey(), let recipient = publicKey,
+              let dest = try? destination(recipient: recipient) else { return 0 }
         guard manual || onCharger else { status = "Waiting for the charger"; return 0 }
         guard !busy else { return 0 }
         busy = true
@@ -294,10 +285,12 @@ final class NASUploader: ObservableObject {
             } catch {
                 failed += 1
                 status = "Upload stopped: \(error.localizedDescription)"
+                if case NASError.auth = error { signIn = .failed(NASStatus.reason(httpStatus: 401)); refreshState() }
                 break  // try again next time rather than hammering a NAS that's away
             }
         }
         if failed == 0 {
+            if signIn != .ok { signIn = .ok; refreshState() }
             lastUpload = Date()
             UserDefaults.standard.set(lastUpload, forKey: "nas.lastUpload")
             status = sent > 0 ? "Sent \(sent) recording(s) to the NAS" : "Nothing waiting"
@@ -336,12 +329,11 @@ final class NASUploader: ObservableObject {
     }
 
     enum NASError: LocalizedError {
-        case badURL, auth, badKeyFile, incomplete, http(Int, String)
+        case badURL, auth, incomplete, http(Int, String)
         var errorDescription: String? {
             switch self {
             case .badURL: return "the NAS address doesn't look right"
             case .auth: return "the NAS didn't accept the user name or password"
-            case .badKeyFile: return "the key file on the NAS isn't from Daybook; run `daybook keys` on your PC"
             case .incomplete: return "the NAS didn't get the whole file"
             case .http(let code, let what): return "the NAS answered \(code) while \(what)"
             }

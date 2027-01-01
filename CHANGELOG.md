@@ -2,7 +2,7 @@
 
 ## 0.10.1 (build 13)
 
-What to Test: On the iPhone, the NAS row now says where things stand instead of "Not set up". Open Daybook on the iPhone: it checks the NAS sign-in by itself and shows "Signed in to the NAS. Waiting for your PC's key", or the plain reason it can't sign in (wrong password, folder not found, or Tailscale off). Under it you see how many recordings are on the iPhone waiting and how many have gone to the NAS. On the NAS screen, Save checks the sign-in straight away, and Check the sign-in runs it again.
+What to Test: The NAS now works on its own, with no PC. Open Daybook on the iPhone: it makes its own recording key, checks the NAS sign-in and shows "Connected: recordings go to the NAS while the iPhone charges", or the plain reason it can't sign in (wrong password, folder not found, or Tailscale off). Under it you see how many recordings are on the iPhone waiting and how many have gone to the NAS. Tap Send to the NAS now to send without the charger. Your PC is only needed later for transcripts: Pair your PC on the NAS screen gives a one-time code for it.
 
 ## 0.10.0 (build 12)
 

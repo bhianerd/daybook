@@ -347,15 +347,21 @@ final class NASStatusTests: XCTestCase {
         XCTAssertEqual(s.headline, "Add the NAS user name and password")
         s.hasPassword = true
         XCTAssertEqual(s.headline, "Password saved. Checking the sign-in…")
-        s.signIn = .ok(keyOnNAS: false)
-        XCTAssertEqual(s.headline, "Signed in to the NAS. Waiting for your PC's key")
+        s.signIn = .ok
+        XCTAssertEqual(s.headline, "Signed in. Setting up the recording key…")
+        s.keyReady = true
+        XCTAssertEqual(s.headline, "Connected: recordings go to the NAS while the iPhone charges")
         XCTAssertFalse(s.isProblem)
-        s.signIn = .ok(keyOnNAS: true)
-        XCTAssertTrue(s.headline.hasPrefix("Signed in. Your PC's key is on the NAS"))
-        s.codeWaiting = true
-        XCTAssertTrue(s.headline.hasPrefix("Signed in. Check the PC's code"))
-        s.keyConfirmed = true
-        XCTAssertTrue(s.headline.hasPrefix("Ready"))
+        // Nothing about the PC: the NAS works on its own.
+        XCTAssertFalse(s.headline.contains("PC"))
+    }
+
+    func testKeyProblemComesFirst() {
+        var s = NASStatus()
+        s.hasAddress = true; s.hasUser = true; s.hasPassword = true; s.signIn = .ok
+        s.keyError = "the keychain said -34018"
+        XCTAssertTrue(s.headline.hasPrefix("Can't save the recording key"))
+        XCTAssertTrue(s.isProblem)
     }
 
     func testFailedSignInSaysWhy() {

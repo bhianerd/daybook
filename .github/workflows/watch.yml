@@ -49,10 +49,14 @@ jobs:
           echo "PHONE_SIM=$id" >> "$GITHUB_ENV"
       - name: Run the iPhone UI tests (Listen with test tones, NAS setup against a stand-in WebDAV folder)
         run: |
-          python3 scripts/fake_webdav.py 8089 &
+          python3 scripts/fake_webdav.py 8089 "$RUNNER_TEMP/fake-nas" &
           sleep 1
           xcodebuild -project Daybook.xcodeproj -scheme Daybook -destination "id=$PHONE_SIM" \
             -resultBundlePath build/phone-tests.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Open what the iPhone put on the stand-in NAS, the way the PC will
+        run: |
+          python3 -m pip install --quiet --user cryptography || python3 -m pip install --quiet --break-system-packages cryptography
+          python3 scripts/verify_nas_roundtrip.py "$RUNNER_TEMP/fake-nas"
       - name: Build the iPhone app with the watch app inside (unsigned)
         run: |
           xcodebuild -project Daybook.xcodeproj -scheme Daybook -configuration Release \
