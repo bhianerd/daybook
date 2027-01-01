@@ -294,7 +294,10 @@ struct NASSettingsView: View {
     /// Saves the password to this iPhone's keychain and says so.
     private func savePassword() {
         guard !password.isEmpty else { return }
-        nas.setPassword(password)
+        if let error = nas.setPassword(password) {
+            savedNote = "Couldn't save the password on this iPhone (keychain error \(error))."
+            return
+        }
         password = ""
         savedNote = "Password saved on this iPhone. Checking the sign-in…"
         Task {

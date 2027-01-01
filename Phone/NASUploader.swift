@@ -135,16 +135,19 @@ final class NASUploader: ObservableObject {
 
     // MARK: password (Keychain, this device only)
 
-    func setPassword(_ password: String) {
+    /// Saves the password in this iPhone's keychain. Returns the keychain's error, or nil.
+    @discardableResult
+    func setPassword(_ password: String) -> OSStatus? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                 kSecAttrService as String: "daybook.nas", kSecAttrAccount as String: "webdav"]
         SecItemDelete(q as CFDictionary)
         var add = q
         add[kSecValueData as String] = Data(password.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        let result = SecItemAdd(add as CFDictionary, nil)
         signIn = nil
         refreshState()
+        return result == errSecSuccess ? nil : result
     }
 
     /// Checks the address, user name and password by themselves: asks the NAS for the
