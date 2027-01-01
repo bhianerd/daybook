@@ -338,3 +338,44 @@ final class BatteryReportManualSendTests: XCTestCase {
         XCTAssertTrue(r.summary.contains("Sent to iPhone by hand off the charger 1 time"), r.summary)
     }
 }
+
+final class NASStatusTests: XCTestCase {
+    func testSavedPasswordNeverReadsNotSetUp() {
+        var s = NASStatus()
+        XCTAssertEqual(s.headline, "Not set up: add the NAS address")
+        s.hasAddress = true; s.hasUser = true
+        XCTAssertEqual(s.headline, "Add the NAS user name and password")
+        s.hasPassword = true
+        XCTAssertEqual(s.headline, "Password saved. Checking the sign-in…")
+        s.signIn = .ok
+        XCTAssertEqual(s.headline, "Signed in. Setting up the recording key…")
+        s.keyReady = true
+        XCTAssertEqual(s.headline, "Connected: recordings go to the NAS while the iPhone charges")
+        XCTAssertFalse(s.isProblem)
+        // Nothing about the PC: the NAS works on its own.
+        XCTAssertFalse(s.headline.contains("PC"))
+    }
+
+    func testKeyProblemComesFirst() {
+        var s = NASStatus()
+        s.hasAddress = true; s.hasUser = true; s.hasPassword = true; s.signIn = .ok
+        s.keyError = "the keychain said -34018"
+        XCTAssertTrue(s.headline.hasPrefix("Can't save the recording key"))
+        XCTAssertTrue(s.isProblem)
+    }
+
+    func testFailedSignInSaysWhy() {
+        var s = NASStatus()
+        s.hasAddress = true; s.hasUser = true; s.hasPassword = true
+        s.signIn = .failed(NASStatus.reason(httpStatus: 401))
+        XCTAssertEqual(s.headline, "Can't sign in to the NAS: the NAS didn't accept the user name or password")
+        XCTAssertTrue(s.isProblem)
+        XCTAssertTrue(NASStatus.reason(httpStatus: nil).contains("Tailscale"))
+        XCTAssertTrue(NASStatus.reason(httpStatus: 404).contains("folder"))
+    }
+
+    func testAudioLine() {
+        XCTAssertEqual(NASStatus.audioLine(onIPhone: 1, sentToNAS: 0), "1 recording on this iPhone waiting, 0 sent to the NAS")
+        XCTAssertEqual(NASStatus.audioLine(onIPhone: 133, sentToNAS: 2), "133 recordings on this iPhone waiting, 2 sent to the NAS")
+    }
+}

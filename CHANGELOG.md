@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1 (build 13)
+
+What to Test: The NAS now works on its own, with no PC. Open Daybook on the iPhone: it makes its own recording key, checks the NAS sign-in and shows "Connected: recordings go to the NAS while the iPhone charges", or the plain reason it can't sign in (wrong password, folder not found, or Tailscale off). Under it you see how many recordings are on the iPhone waiting and how many have gone to the NAS. Tap Send to the NAS now to send without the charger. Your PC is only needed later for transcripts: Pair your PC on the NAS screen gives a one-time code for it.
+
 ## 0.10.0 (build 12)
 
 What to Test: Daybook now records whenever the watch is off its charger, at any hour, and turns the mic fully off within about 10 seconds of going on the charger. Open Daybook (or tap the widget) off the charger and it starts with no tap. If you turn it off, it stays off until you turn it on. Recording hours are now optional and off. If the watch is off the charger and not recording, you get one reminder to tap (it can come 15 minutes to an hour or more late; see the notes). Tap Send to iPhone on the main screen any time: it saves what's in memory first, keeps recording, and shows "12 of 40 copied", then "All copied". The iPhone has Send to iPhone now too. Ask Siri or Shortcuts to "Start Daybook".

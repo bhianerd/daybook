@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Plays the recordings still on this iPhone, so you can hear how the watch sounds.
 /// Playback runs on from one chunk to the next, through the speaker even with the
-/// ringer switch off. Recordings already moved to the NAS are locked to your PC's key
+/// ringer switch off. Recordings already moved to the NAS aren't listed yet
 /// and can't be played here.
 @MainActor
 final class ClipPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
@@ -77,7 +77,7 @@ struct RecordingsView: View {
                 .accessibilityValue(player.playing == clip.name ? "playing" : "stopped")
             }
             Section {
-                Text("Recordings already sent to your NAS are locked to your PC's key, so they can't be played on this iPhone.")
+                Text("Recordings already sent to your NAS can't be played here yet: that comes in the next build.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
