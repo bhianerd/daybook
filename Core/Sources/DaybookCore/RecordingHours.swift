@@ -1,10 +1,12 @@
 import Foundation
 
-/// When the watch records by itself. watchOS only lets an app start the microphone while
-/// it's on screen, so "start" means: a reminder at the start time, and recording starts
-/// as soon as the app opens inside the window. Stopping can happen in the background.
+/// Optional hours for recording, off by default: the charger decides on its own (off the
+/// charger it records, on the charger the mic is off). With hours on, recording also
+/// only starts inside them and stops when they end. watchOS only lets an app start the
+/// microphone while it's on screen, so "start" means: recording starts as soon as the
+/// app opens. Stopping can happen in the background.
 public struct RecordingHours: Codable, Equatable, Sendable {
-    public var enabled: Bool = true
+    public var enabled: Bool = false
     /// Hour of day, 0 to 23.
     public var startHour: Int = 8
     /// Hour of day, 0 to 23. Earlier than `startHour` means the window runs past midnight.
@@ -43,17 +45,26 @@ public struct RecordingHours: Codable, Equatable, Sendable {
 /// Decisions about starting and stopping on the schedule, kept apart from watchOS so they
 /// can be tested.
 public enum AutoRecording {
-    /// Whether opening the app should start recording.
-    /// - Parameter pausedByUser: when the wearer last paused by hand.
+    /// Whether opening the app should start recording: off the charger, at any hour (or
+    /// inside the hours if they're on), unless the wearer turned recording off. That stays
+    /// off until they turn it on again.
     public static func shouldStartOnOpen(hours: RecordingHours, now: Date, onCharger: Bool,
-                                         pausedByUser: Date?, calendar: Calendar = .current) -> Bool {
-        guard hours.enabled, hours.contains(now, calendar: calendar) else { return false }
+                                         offByUser: Bool, calendar: Calendar = .current) -> Bool {
+        guard !offByUser else { return false }
         if hours.stopOnCharger && onCharger { return false }
-        if let paused = pausedByUser,
-           hours.windowDay(for: paused, calendar: calendar) == hours.windowDay(for: now, calendar: calendar),
-           hours.contains(paused, calendar: calendar) {
-            return false  // they paused by hand in this window: leave it off until the next one
-        }
+        if hours.enabled { return hours.contains(now, calendar: calendar) }
+        return true
+    }
+
+    /// Whether to remind the wearer that the watch is off the charger and not recording.
+    /// Once per time off the charger, never if they turned recording off, and only inside
+    /// the hours if those are on.
+    public static func shouldRemindOffCharger(hours: RecordingHours, now: Date, onCharger: Bool,
+                                              recording: Bool, offByUser: Bool,
+                                              remindedSinceCharger: Bool,
+                                              calendar: Calendar = .current) -> Bool {
+        guard !onCharger, !recording, !offByUser, !remindedSinceCharger else { return false }
+        if hours.enabled { return hours.contains(now, calendar: calendar) }
         return true
     }
 

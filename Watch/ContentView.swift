@@ -20,6 +20,7 @@ struct ContentView: View {
                             .accessibilityIdentifier("lastMessage")
                     }
                     Stats()
+                    SendButton()
                     Button(action: c.keepThisConversation) {
                         Label("Keep this conversation", systemImage: "bookmark.fill")
                             .font(Theme.body(.footnote).weight(.semibold))
@@ -100,6 +101,31 @@ private struct RecordButton: View {
     }
 }
 
+/// "Send to iPhone": saves the audio still in memory and copies everything over, any time.
+private struct SendButton: View {
+    @EnvironmentObject private var c: RecorderController
+    @ObservedObject private var progress = SyncProgress.shared
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Button { c.sendToIPhone() } label: {
+                Label("Send to iPhone", systemImage: "iphone.and.arrow.forward")
+                    .font(Theme.body(.footnote).weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .tint(.blue)
+            .accessibilityIdentifier("sendToIPhone")
+            if let t = progress.text {
+                Text(t)
+                    .font(Theme.body(.caption2))
+                    .foregroundStyle(progress.reachable || progress.done >= progress.total ? Color.secondary : Theme.warning)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("sendProgress")
+            }
+        }
+    }
+}
+
 /// The app's own recording indicator (watchOS adds its orange mic icon too).
 private struct StatusLine: View {
     @EnvironmentObject private var c: RecorderController
@@ -121,7 +147,7 @@ private struct StatusLine: View {
                         .foregroundStyle(Theme.recording)
                         .symbolEffect(.variableColor.iterative, isActive: c.hearingSpeech)
                 }
-                Text(c.status == .recording ? "REC" : c.status.label)
+                Text(c.status == .recording ? "REC" : (c.status == .idle && c.charging ? "On charger" : c.status.label))
                     .font(Theme.title(.headline))
                     .accessibilityIdentifier("statusLabel")
                 if c.status == .recording, let start = c.startedAt {
@@ -132,6 +158,12 @@ private struct StatusLine: View {
                 Text(modeLine)
                     .font(Theme.body())
                     .foregroundStyle(.secondary)
+            } else if c.status == .idle && c.charging {
+                Text("Mic off. Recording starts when you open Daybook off the charger.")
+                    .font(Theme.body()).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            } else if c.status == .idle && c.offByUser {
+                Text("Off until you turn it on.")
+                    .font(Theme.body()).foregroundStyle(.secondary)
             }
             if c.notSaving {
                 Label("Not saving audio right now", systemImage: "exclamationmark.triangle.fill")
@@ -219,12 +251,8 @@ private struct TestView: View {
                             .accessibilityIdentifier("testResult")
                     }
                     Button {
-                        if c.onCharger {
-                            WatchSync.shared.sendAll(reason: "test screen")
-                            c.say("Sending the results to your iPhone. Open Daybook on the iPhone to see them.")
-                        } else {
-                            c.say("Put the watch on its charger first, then tap again.")
-                        }
+                        c.sendToIPhone(reason: "test screen")
+                        c.say("Sending the results to your iPhone. Open Daybook on the iPhone to see them.")
                     } label: {
                         Label("Send results to iPhone", systemImage: "iphone.and.arrow.forward")
                             .font(Theme.body(.footnote))
@@ -289,7 +317,7 @@ private struct SettingsView: View {
             }
             .disabled(c.autoTest != nil)
             Section {
-                Toggle("Record on a schedule", isOn: $c.hours.enabled)
+                Toggle("Only during set hours", isOn: $c.hours.enabled)
                     .accessibilityIdentifier("hoursToggle")
                 if c.hours.enabled {
                     Picker("Start", selection: $c.hours.startHour) {
@@ -303,19 +331,12 @@ private struct SettingsView: View {
             } header: {
                 Text("Recording hours")
             } footer: {
-                Text("At the start time you get a tap-to-start reminder, and Daybook starts as soon as you open it. watchOS won't let it turn the mic on by itself. It stops on its own at the stop time or when the watch goes on its charger.")
+                Text("Off by default: Daybook records whenever the watch is off its charger and turns the mic off on the charger. With set hours on, it only records inside them, and you get a tap-to-start reminder at the start time. watchOS won't let it turn the mic on by itself, so it starts when you open Daybook, and reminds you if the watch is off the charger and not recording. If you turn it off, it stays off until you turn it on.")
             }
             Section {
-                Button("Send to iPhone now") {
-                    if c.onCharger {
-                        WatchSync.shared.sendAll(reason: "tap")
-                        c.say("Sending to your iPhone.")
-                    } else {
-                        c.say("Put the watch on its charger first.")
-                    }
-                }
+                Button("Send to iPhone now") { c.sendToIPhone() }
             } footer: {
-                Text("Audio goes to your iPhone only while the watch is charging. System recorder can't do speech only.")
+                Text("Audio goes to your iPhone by itself while the watch charges, or any time you tap Send to iPhone. Sending off the charger uses some battery. System recorder can't do speech only.")
             }
         }
         .navigationTitle("Settings")

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0 (build 12)
+
+What to Test: Daybook now records whenever the watch is off its charger, at any hour, and turns the mic fully off within about 10 seconds of going on the charger. Open Daybook (or tap the widget) off the charger and it starts with no tap. If you turn it off, it stays off until you turn it on. Recording hours are now optional and off. If the watch is off the charger and not recording, you get one reminder to tap (it can come 15 minutes to an hour or more late; see the notes). Tap Send to iPhone on the main screen any time: it saves what's in memory first, keeps recording, and shows "12 of 40 copied", then "All copied". The iPhone has Send to iPhone now too. Ask Siri or Shortcuts to "Start Daybook".
+
 ## 0.9.0 (build 11)
 
 What to Test: On the iPhone, tap Listen to recordings to hear what the watch saved, newest first. Tap one to play; it carries on into the next one, and plays through the speaker even with the ringer off. The watch face widget is now just a Daybook button that opens the app, with no recording light or timer (you may need to add it to your face again). The battery test summary now covers only your latest run, skips steps too short for the watch's battery readings, and gives one combined figure.

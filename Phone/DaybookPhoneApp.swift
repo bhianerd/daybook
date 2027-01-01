@@ -24,9 +24,11 @@ struct DaybookPhoneApp: App {
             switch newPhase {
             case .active:
                 // Every permission Daybook needs, asked together on first open.
-                places.askIfNeeded()
+                // (The iPhone UI test skips them: -DaybookNoPrompts YES.)
+                let prompts = !UserDefaults.standard.bool(forKey: "DaybookNoPrompts")
+                if prompts { places.askIfNeeded() }
                 Task {
-                    await context.askAllOnce()
+                    if prompts { await context.askAllOnce() }
                     await context.write(to: inbox.audioDir)
                     await nas.uploadAll(from: inbox.audioDir)
                     inbox.refresh()
@@ -50,6 +52,10 @@ final class PhoneInbox: NSObject, ObservableObject {
     @Published private(set) var totalMB: Double = 0
     @Published private(set) var report = BatteryReport()
     @Published private(set) var lastReceived: Date?
+    /// The watch's copy progress, from its application context.
+    @Published private(set) var copyTotal = 0
+    @Published private(set) var copyDone = 0
+    @Published private(set) var copyNote: String?
 
     nonisolated let audioDir: URL
     nonisolated let logURL: URL
@@ -60,6 +66,7 @@ final class PhoneInbox: NSObject, ObservableObject {
         logURL = docs.appendingPathComponent("watch-test-log.jsonl")
         super.init()
         try? FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        SampleClips.writeIfAsked(to: audioDir)
         if WCSession.isSupported() {
             WCSession.default.delegate = self
             WCSession.default.activate()
@@ -88,6 +95,31 @@ final class PhoneInbox: NSObject, ObservableObject {
     }
 
     var hasLog: Bool { FileManager.default.fileExists(atPath: logURL.path) }
+
+    /// "Send to iPhone now": asks the watch to save what it's holding and send everything.
+    /// The watch can only answer while Daybook runs there (open, or recording in the
+    /// background); otherwise the ask waits until Daybook next runs on the watch.
+    func askWatchToSend() {
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else {
+            copyNote = "Daybook isn't on a paired watch, so there's nothing to ask."
+            return
+        }
+        if session.isReachable {
+            copyNote = "Asked the watch. Copying starts in a moment."
+            session.sendMessage(["send": "all"], replyHandler: nil) { _ in
+                session.transferUserInfo(["send": "all"])
+            }
+        } else {
+            session.transferUserInfo(["send": "all"])
+            copyNote = "Your watch isn't answering right now. Open Daybook on the watch (or keep it recording) with the iPhone nearby, and copying starts then."
+        }
+    }
+
+    var copyLine: String? {
+        guard copyTotal > 0 else { return nil }
+        return copyDone >= copyTotal ? "All copied (\(copyTotal) clips)." : "\(copyDone) of \(copyTotal) copied."
+    }
 }
 
 extension PhoneInbox {
@@ -107,6 +139,16 @@ extension PhoneInbox: WCSessionDelegate {
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {}
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
     nonisolated func sessionDidDeactivate(_ session: WCSession) { WCSession.default.activate() }
+
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
+        let total = context["copyTotal"] as? Int ?? 0
+        let done = context["copyDone"] as? Int ?? 0
+        Task { @MainActor in
+            self.copyTotal = total
+            self.copyDone = done
+            if total > 0 { self.copyNote = nil }
+        }
+    }
 
     nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
         // The file is deleted when this returns, so move it now (synchronously).
@@ -191,6 +233,18 @@ struct PhoneView: View {
                         RecordingsView()
                     } label: {
                         Label("Listen to recordings", systemImage: "play.circle")
+                    }
+                    Button {
+                        inbox.askWatchToSend()
+                    } label: {
+                        Label("Send to iPhone now", systemImage: "applewatch.and.arrow.forward")
+                    }
+                    .accessibilityIdentifier("askWatchToSend")
+                    if let line = inbox.copyLine {
+                        Text(line).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let note = inbox.copyNote {
+                        Text(note).font(.footnote).foregroundStyle(.secondary)
                     }
                     if let t = inbox.lastReceived {
                         Text("Last received \(t.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)

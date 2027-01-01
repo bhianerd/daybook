@@ -4,7 +4,7 @@
 name: Watch app
 on:
   pull_request:
-    paths: [Watch/**, Phone/**, Core/Sources/**, WatchUITests/**, project.yml, .github/workflows/watch.yml]
+    paths: [Watch/**, Phone/**, Core/Sources/**, WatchUITests/**, PhoneUITests/**, project.yml, .github/workflows/watch.yml]
   workflow_dispatch:
 concurrency:
   group: watch-${{ github.ref }}
@@ -37,6 +37,20 @@ jobs:
         run: |
           xcodebuild -project Daybook.xcodeproj -scheme DaybookWatch -destination "id=$WATCH_SIM" \
             -resultBundlePath build/watch-tests.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Pick an iPhone simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          phones = [(rt, dev) for rt, devs in d.items() if "iOS" in rt for dev in devs if dev["name"].startswith("iPhone")]
+          phones.sort(key=lambda x: x[0])
+          print(phones[-1][1]["udid"] if phones else "")')
+          test -n "$id" || { echo "::error::No iPhone simulator on this runner"; exit 1; }
+          echo "PHONE_SIM=$id" >> "$GITHUB_ENV"
+      - name: Run the iPhone UI test (Listen screen with test tones)
+        run: |
+          xcodebuild -project Daybook.xcodeproj -scheme Daybook -destination "id=$PHONE_SIM" \
+            -resultBundlePath build/phone-tests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Build the iPhone app with the watch app inside (unsigned)
         run: |
           xcodebuild -project Daybook.xcodeproj -scheme Daybook -configuration Release \
@@ -49,6 +63,8 @@ jobs:
         run: |
           mkdir -p build/shots
           xcrun xcresulttool export attachments --path build/watch-tests.xcresult --output-path build/shots 2>/dev/null || true
+          mkdir -p build/shots/phone
+          xcrun xcresulttool export attachments --path build/phone-tests.xcresult --output-path build/shots/phone 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

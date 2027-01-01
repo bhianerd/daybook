@@ -129,7 +129,10 @@ final class SyntheticCapture: AudioCapture {
     }
 
     private func emit() {
-        let talking = (tick / 12) % 2 == 0
+        // Talks 6 s, then quiet 6 s; UI tests can stretch the talking (-DaybookSyntheticTalkSeconds).
+        let talkSeconds = UserDefaults.standard.double(forKey: "DaybookSyntheticTalkSeconds")
+        let ticks = talkSeconds > 0 ? Int(talkSeconds * 2) : 12
+        let talking = (tick / ticks) % 2 == 0
         tick += 1
         let amplitude: Int16 = talking ? 6_000 : 10
         var rng = SystemRandomNumberGenerator()

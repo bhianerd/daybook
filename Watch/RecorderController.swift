@@ -91,13 +91,22 @@ final class RecorderController: ObservableObject {
         if batch > 0 { s.batchSeconds = batch }
         var h = RecordingHours()
         if let data = defaults.data(forKey: "hours"), let saved = try? JSONDecoder().decode(RecordingHours.self, from: data) { h = saved }
-        if defaults.bool(forKey: "DaybookNoHours") { h.enabled = false }  // UI tests start by hand
-        if defaults.bool(forKey: "DaybookHoursAllDay") {  // UI test for starting on open
-            h = RecordingHours(startHour: 0, endHour: 0)
+        // Build 12 made the hours optional and off by default: turn off the hours saved by
+        // earlier builds once, so the charger alone decides.
+        if !defaults.bool(forKey: "hoursOptional") {
+            h.enabled = false
+            defaults.set(true, forKey: "hoursOptional")
             defaults.removeObject(forKey: "pausedByUser")
+        }
+        // UI tests: -DaybookNoHours starts by hand (turned off), -DaybookHoursAllDay starts on open.
+        if defaults.bool(forKey: "DaybookNoHours") { h.enabled = false; defaults.set(true, forKey: Self.offByUserKey) }
+        if defaults.bool(forKey: "DaybookHoursAllDay") {
+            h = RecordingHours(enabled: false, startHour: 8, endHour: 23)
+            defaults.removeObject(forKey: Self.offByUserKey)
         }
         hours = h
         settings = s
+        offByUser = defaults.bool(forKey: Self.offByUserKey)
         if let raw = defaults.string(forKey: "step") { step = TestStep(rawValue: raw) }
 
         WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
@@ -116,18 +125,33 @@ final class RecorderController: ObservableObject {
 
     // MARK: - Start and pause
 
+    /// Set when the wearer turns recording off by hand. It then stays off, on or off the
+    /// charger, until they turn it on again.
+    static let offByUserKey = "offByUser"
+    @Published private(set) var offByUser = UserDefaults.standard.bool(forKey: RecorderController.offByUserKey)
+    /// Whether the watch was on its charger at the last reading.
+    @Published private(set) var charging = false
+
     func toggle() {
-        if autoTest != nil {  // Pause during the test ends it, and counts as pausing by hand
+        if autoTest != nil {  // Pause during the test ends it, and counts as turning off by hand
             stopAutoTest()
-            UserDefaults.standard.set(Date(), forKey: "pausedByUser")
+            turnedOffByUser()
             return
         }
         if status == .recording {
             pause()
-            UserDefaults.standard.set(Date(), forKey: "pausedByUser")
+            turnedOffByUser()
         } else {
             start(reason: "tap")
         }
+    }
+
+    private func turnedOffByUser() {
+        UserDefaults.standard.set(true, forKey: Self.offByUserKey)
+        offByUser = true
+        log.add(LogEvent(kind: .note, detail: "turned off by hand"))
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.offChargerReminderID])
+        show("Off until you turn it on.")
     }
 
     func start(reason: String) {
@@ -164,15 +188,20 @@ final class RecorderController: ObservableObject {
                                  mode: settings.mode.rawValue, engine: settings.engine.rawValue,
                                  batchSeconds: settings.batchSeconds, detail: synthetic ? "synthetic" : reason))
             }
-            if reason == "tap" { UserDefaults.standard.removeObject(forKey: "pausedByUser") }
+            if reason == "tap" || reason == "shortcut" {
+                UserDefaults.standard.removeObject(forKey: Self.offByUserKey)
+                offByUser = false
+            }
             wasInsideHours = hours.contains(Date())
             wasOnCharger = onCharger
             startBatteryTimer()
+            startChargerWatch()
         } catch {
             endCapture(keepPending: false)
             if resuming {
                 log.add(LogEvent(kind: .resumeAttempt, ok: false, detail: "\(reason): \(error.localizedDescription)"))
                 show(warning: "Couldn't restart: tap the button.")
+                notifyStopped(body: "It couldn't start again by itself. Tap here to start recording.")
             } else {
                 status = .failed(error.localizedDescription)
                 log.add(LogEvent(kind: .note, ok: false, detail: "start failed: \(error.localizedDescription)"))
@@ -187,6 +216,7 @@ final class RecorderController: ObservableObject {
         let b = batterySnapshot()
         log.add(LogEvent(kind: .pause, battery: b.level, power: b.power, lowPower: b.lowPower))
         stopBatteryTimer()
+        stopChargerWatch()
         if !synthetic {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -245,26 +275,55 @@ final class RecorderController: ObservableObject {
         // Noted before the hop to the main actor, so a delete that happens while this
         // batch waits still drops it (ChunkStore checks it against deletions).
         let handedOff = Date()
-        Task { @MainActor in
-            let bitRate = self.settings.bitRate
-            self.store.write(batch, bitRate: bitRate, handedOff: handedOff) { result in
-                Task { @MainActor in
-                    switch result {
-                    case .success(let (_, bytes)):
-                        self.log.add(LogEvent(kind: .chunk, seconds: batch.duration, bytes: bytes))
-                        self.chunkCount += 1
-                        if self.notSaving {
-                            self.notSaving = false
-                            self.show("Saving audio again.")
-                        }
-                    case .failure(ChunkStore.WriteError.deleted):
-                        break
-                    case .failure(let error):
-                        self.log.add(LogEvent(kind: .writeFailed, detail: error.localizedDescription))
-                        self.writeFailed(error)
+        Task { @MainActor in self.save(batch, handedOff: handedOff, then: nil) }
+    }
+
+    private func save(_ batch: AudioWindow, handedOff: Date, then done: (() -> Void)?) {
+        store.write(batch, bitRate: settings.bitRate, handedOff: handedOff) { result in
+            Task { @MainActor in
+                switch result {
+                case .success(let (_, bytes)):
+                    self.log.add(LogEvent(kind: .chunk, seconds: batch.duration, bytes: bytes))
+                    self.chunkCount += 1
+                    if self.notSaving {
+                        self.notSaving = false
+                        self.show("Saving audio again.")
                     }
+                case .failure(ChunkStore.WriteError.deleted):
+                    break
+                case .failure(let error):
+                    self.log.add(LogEvent(kind: .writeFailed, detail: error.localizedDescription))
+                    self.writeFailed(error)
                 }
+                done?()
             }
+        }
+    }
+
+    // MARK: - Send to iPhone
+
+    /// "Send to iPhone": works any time, on or off the charger. While recording it first
+    /// saves the audio still in memory (the microphone keeps running, so nothing is missed),
+    /// then queues every clip that isn't on the iPhone yet. Clips wait in the queue if the
+    /// iPhone is out of range and go when it's back; the watch deletes one only after the
+    /// iPhone says it saved it.
+    func sendToIPhone(reason: String = "tap") {
+        let b = batterySnapshot()
+        let charging = onCharger
+        log.add(LogEvent(kind: .sync, battery: b.level, power: b.power, lowPower: b.lowPower,
+                         detail: charging ? "send by hand" : LogEvent.sendOffChargerDetail))
+        let send = { WatchSync.shared.sendAll(reason: reason, manual: true) }
+        guard status == .recording else { send(); return }
+        if let r = recorder {
+            r.rotateNow()  // onRotate logs the finished file; it's on disk already
+            Task { @MainActor in
+                self.chunkCount = self.store.chunkNames().count
+                send()
+            }
+        } else if let batch = pipeline.flushNow() {
+            save(batch, handedOff: Date(), then: send)
+        } else {
+            send()
         }
     }
 
@@ -342,9 +401,14 @@ final class RecorderController: ObservableObject {
         status = .interrupted
         log.add(LogEvent(kind: .captureStopped, battery: batterySnapshot().level, detail: reason))
         WKInterfaceDevice.current().play(.retry)
+        notifyStopped(body: "\(reason.prefix(1).uppercased() + reason.dropFirst()) stopped it. Tap here to start again.")
+    }
+
+    /// One alert; tapping it opens Daybook, which starts recording again (becameActive).
+    private func notifyStopped(body: String) {
         let content = UNMutableNotificationContent()
         content.title = "Daybook stopped recording"
-        content.body = "\(reason.prefix(1).uppercased() + reason.dropFirst()) stopped it. Open Daybook to start again."
+        content.body = body
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "interrupted", content: content, trigger: nil))
     }
@@ -356,12 +420,16 @@ final class RecorderController: ObservableObject {
         // On the charger with the app open: send the log and audio now. (The five-minute
         // check only runs while recording, so after the battery test nothing else would.)
         if onCharger { WatchSync.shared.sendAll(reason: "opened on charger") }
-        if status == .interrupted {
+        if onCharger { remindedSinceCharger = false }
+        if status == .interrupted, !onCharger {
             start(reason: "auto on open")
         } else if status != .recording, autoTest == nil,
-                  AutoRecording.shouldStartOnOpen(hours: hours, now: Date(), onCharger: onCharger,
-                                                  pausedByUser: UserDefaults.standard.object(forKey: "pausedByUser") as? Date) {
-            start(reason: "recording hours")
+                  AutoRecording.shouldStartOnOpen(hours: hours, now: Date(), onCharger: onCharger, offByUser: offByUser) {
+            start(reason: "opened off the charger")
+        }
+        if status == .recording {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.offChargerReminderID])
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.offChargerReminderID, "interrupted"])
         }
         refreshReport()
     }
@@ -397,9 +465,14 @@ final class RecorderController: ObservableObject {
         let b = batterySnapshot()
         battery = b.level
         lowPower = b.lowPower
+        charging = onCharger
     }
 
-    var onCharger: Bool { ["charging", "full"].contains(batterySnapshot().power) }
+    var onCharger: Bool {
+        // UI tests can't plug in a simulated watch: -DaybookFakeCharger YES (synthetic mic only).
+        if synthetic && UserDefaults.standard.bool(forKey: "DaybookFakeCharger") { return true }
+        return ["charging", "full"].contains(batterySnapshot().power)
+    }
 
 
     private func startBatteryTimer() {
@@ -428,9 +501,66 @@ final class RecorderController: ObservableObject {
         checkSchedule()
     }
 
-    /// Stops when the recording hours end or the watch goes on its charger. Runs with the
-    /// five-minute battery reading, so a stop can come up to five minutes late.
+    // MARK: - Charger
+
+    /// Reading the battery state is cheap, but watchOS has no notification for the
+    /// charger, so while recording this looks every 10 seconds and stops within about
+    /// that long of the watch going on its charger.
+    private var chargerTimer: DispatchSourceTimer?
+
+    private func startChargerWatch() {
+        stopChargerWatch()
+        let t = DispatchSource.makeTimerSource(queue: .main)
+        t.schedule(deadline: .now() + 10, repeating: 10, leeway: .seconds(2))
+        t.setEventHandler { [weak self] in
+            Task { @MainActor in self?.checkSchedule() }
+        }
+        chargerTimer = t
+        t.resume()
+    }
+
+    private func stopChargerWatch() {
+        chargerTimer?.cancel()
+        chargerTimer = nil
+    }
+
+    /// Whether the off-charger reminder already went out since the watch was last seen on
+    /// the charger. Saved, because the app may be relaunched between background checks.
+    private var remindedSinceCharger: Bool {
+        get { UserDefaults.standard.bool(forKey: "remindedSinceCharger") }
+        set { UserDefaults.standard.set(newValue, forKey: "remindedSinceCharger") }
+    }
+
+    static let offChargerReminderID = "off-charger"
+
+    /// A background check (watchOS decides when; see DECISIONS.md). On the charger it only
+    /// notes that; off it, not recording and not turned off by hand, it reminds once.
+    func backgroundCheck() {
+        let b = batterySnapshot()
+        battery = b.level
+        let charging = onCharger
+        log.add(LogEvent(kind: .note, battery: b.level, power: b.power, lowPower: b.lowPower, detail: "background check"))
+        if charging {
+            remindedSinceCharger = false
+            if status == .recording { checkSchedule() }
+            WatchSync.shared.sendAll(reason: "background check on charger")
+        } else if AutoRecording.shouldRemindOffCharger(hours: hours, now: Date(), onCharger: false,
+                                                        recording: status == .recording, offByUser: offByUser,
+                                                        remindedSinceCharger: remindedSinceCharger) {
+            remindedSinceCharger = true
+            log.add(LogEvent(kind: .note, detail: "reminded: off the charger, not recording"))
+            let content = UNMutableNotificationContent()
+            content.title = "Daybook isn't recording"
+            content.body = "Your watch is off the charger. Tap here to start."
+            content.sound = .default
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.offChargerReminderID, content: content, trigger: nil))
+        }
+    }
+
+    /// Stops when the watch goes on its charger (checked every 10 seconds) or the optional
+    /// recording hours end.
     private func checkSchedule() {
+        charging = onCharger
         guard status == .recording else { return }
         let inside = hours.contains(Date())
         let charging = onCharger
@@ -440,8 +570,13 @@ final class RecorderController: ObservableObject {
                                                  runningTest: autoTest != nil) else { return }
         log.add(LogEvent(kind: .note, detail: "stopped: \(why.rawValue)"))
         if autoTest != nil { stopAutoTest() } else { pause() }
-        show(why == .charger ? "Stopped on the charger. Open Daybook to start again."
-                                      : "Recording hours are over. See you tomorrow.")
+        if why == .charger {
+            remindedSinceCharger = false
+            WatchSync.shared.sendAll(reason: "on charger")
+            show("On the charger: mic off. It starts again when you open Daybook off the charger.")
+        } else {
+            show("Recording hours are over. See you tomorrow.")
+        }
     }
 
     /// A daily reminder at the start of the recording hours. watchOS won't let the app turn

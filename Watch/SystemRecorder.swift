@@ -87,6 +87,11 @@ final class SystemRecorder: NSObject, AVAudioRecorderDelegate {
         }
     }
 
+    /// Closes the current file now and starts the next one (for "Send to iPhone").
+    func rotateNow() {
+        queue.sync { rotate() }
+    }
+
     private func rotate() {
         let finished = finishFile()
         do {

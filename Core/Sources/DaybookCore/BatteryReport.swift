@@ -22,6 +22,9 @@ public struct BatteryReport: Equatable, Sendable {
     public var interruptions = 0
     public var resumesOK = 0
     public var resumesFailed = 0
+    /// Copies to the iPhone started by hand off the charger: they use some battery, so
+    /// the drain figures may read a little high when there are any.
+    public var sendsOffCharger = 0
     public var firstBattery: Float?
     public var lastBattery: Float?
     /// The smallest battery drop seen between two readings, in percentage points: how
@@ -105,6 +108,8 @@ public struct BatteryReport: Equatable, Sendable {
                 savedAudioHours += (e.seconds ?? 0) / 3600
             case .writeFailed:
                 writeFailures += 1
+            case .sync where e.detail == LogEvent.sendOffChargerDetail:
+                sendsOffCharger += 1
             case .gap:
                 gaps += 1
                 gapSeconds += e.seconds ?? 0
@@ -179,6 +184,9 @@ public struct BatteryReport: Equatable, Sendable {
         lines.append(String(format: "Recorded %.1f h, saved %.1f h of audio in %d chunks", recordingHours, savedAudioHours, chunks))
         lines.append(String(format: "Gaps: %d (%.0f s). Interruptions: %d. Auto-resume worked %d, failed %d", gaps, gapSeconds, interruptions, resumesOK, resumesFailed))
         if writeFailures > 0 { lines.append("Write failures: \(writeFailures)") }
+        if sendsOffCharger > 0 {
+            lines.append("Sent to iPhone by hand off the charger \(sendsOffCharger) time\(sendsOffCharger == 1 ? "" : "s"): that uses some battery, so the figures may read a little high")
+        }
         return lines.joined(separator: "\n")
     }
 }

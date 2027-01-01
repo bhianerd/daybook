@@ -73,6 +73,8 @@ struct RecordingsView: View {
                         Text(clip.start.formatted(date: .abbreviated, time: .standard))
                     }
                 }
+                .accessibilityIdentifier("clip-\(clip.name)")
+                .accessibilityValue(player.playing == clip.name ? "playing" : "stopped")
             }
             Section {
                 Text("Recordings already sent to your NAS are locked to your PC's key, so they can't be played on this iPhone.")

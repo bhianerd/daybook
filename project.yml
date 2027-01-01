@@ -7,8 +7,8 @@ options:
     watchOS: "10.0"
 settings:
   base:
-    MARKETING_VERSION: "0.9.0"
-    CURRENT_PROJECT_VERSION: "11"
+    MARKETING_VERSION: "0.10.0"
+    CURRENT_PROJECT_VERSION: "12"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: KDH8H294B2
     CODE_SIGN_STYLE: Automatic
@@ -112,6 +112,16 @@ targets:
         TEST_TARGET_NAME: DaybookWatch
     dependencies:
       - target: DaybookWatch
+  DaybookPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhoneUITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abhikamboji.daybook.uitests
+        TEST_TARGET_NAME: Daybook
+    dependencies:
+      - target: Daybook
 schemes:
   Daybook:
     build:
@@ -120,6 +130,9 @@ schemes:
         DaybookWatch: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [DaybookPhoneUITests]
     archive:
       config: Release
   DaybookWatch:
