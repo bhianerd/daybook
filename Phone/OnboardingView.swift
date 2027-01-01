@@ -182,6 +182,7 @@ private struct NASStep: View {
                     .foregroundStyle(connected ? Color.green : (nas.state.isProblem ? Color.orange : Color.secondary))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("nasResult")
             }
             if connected {
