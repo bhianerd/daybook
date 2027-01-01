@@ -107,6 +107,77 @@ def load_or_create_key(home: Path, filename: str = "audio.key") -> bytes:
     return key
 
 
+def store_key(home: Path, filename: str, key: bytes) -> Path:
+    """Saves a key the same way load_or_create_key does (DPAPI on Windows). An existing
+    key file is kept beside it as <name>.replaced-<time>, never overwritten."""
+    path = home / "keys" / filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        path.replace(path.with_name(f"{path.name}.replaced-{stamp}"))
+    data = b"DPAPI" + _dpapi(key, protect=True) if sys.platform == "win32" else b"PLAIN" + key
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(path)
+    return path
+
+
+# ---- pairing with the iPhone ---------------------------------------------------------
+# The iPhone makes the recording key. To give it to this PC once, it writes the key to the
+# NAS locked with a one-time code (PBKDF2-SHA256 then AES-256-GCM); `daybook pair CODE`
+# opens it here. Matches Phone/RecordingKey.swift pairingFile.
+
+KEY_TRANSFER_FILE = "daybook-key-transfer.dbkx"
+KEY_TRANSFER_AAD = b"daybook-key-transfer-v1"
+
+
+def normalize_code(code: str) -> str:
+    """Capitals, no dashes or spaces; O read as 0 and I/L as 1 (Crockford base32)."""
+    c = "".join(code.upper().split()).replace("-", "")
+    return c.replace("O", "0").replace("I", "1").replace("L", "1")
+
+
+def make_key_transfer(private: bytes, code: str, iterations: int = 600_000) -> bytes:
+    """What the iPhone writes, here for tests."""
+    import base64
+    import hashlib
+    import json
+
+    salt = os.urandom(16)
+    k = hashlib.pbkdf2_hmac("sha256", normalize_code(code).encode(), salt, iterations, 32)
+    nonce = os.urandom(12)
+    ct = _aesgcm(k).encrypt(nonce, private, KEY_TRANSFER_AAD)
+    return json.dumps({"v": 1, "kdf": "pbkdf2-sha256", "iter": iterations,
+                       "salt": base64.b64encode(salt).decode(), "nonce": base64.b64encode(nonce).decode(),
+                       "ct": base64.b64encode(ct).decode(), "fp": fingerprint(public_key_bytes(private))},
+                      sort_keys=True).encode()
+
+
+def open_key_transfer(blob: bytes, code: str) -> bytes:
+    """The iPhone's recording key from a pairing file. Raises ValueError on a wrong code."""
+    import base64
+    import hashlib
+    import json
+
+    from cryptography.exceptions import InvalidTag
+
+    f = json.loads(blob)
+    if f.get("v") != 1 or f.get("kdf") != "pbkdf2-sha256":
+        raise ValueError("this pairing file is from a newer Daybook; update the pipeline")
+    k = hashlib.pbkdf2_hmac("sha256", normalize_code(code).encode(), base64.b64decode(f["salt"]), int(f["iter"]), 32)
+    try:
+        private = _aesgcm(k).decrypt(base64.b64decode(f["nonce"]), base64.b64decode(f["ct"]), KEY_TRANSFER_AAD)
+    except InvalidTag:
+        raise ValueError("that code doesn't open the pairing file; check it on the iPhone") from None
+    if len(private) != 32 or fingerprint(public_key_bytes(private)) != f.get("fp"):
+        raise ValueError("the pairing file is damaged")
+    return private
+
+
 # ---- encryption --------------------------------------------------------------------
 
 def _aesgcm(key: bytes):
@@ -236,6 +307,18 @@ class Vault:
         if self._private is None:
             self._private = load_or_create_key(self.home, "nas-x25519.key")
         return self._private
+
+    def pair(self, code: str) -> str:
+        """Takes the iPhone's recording key from the pairing file on the NAS, keeps it as
+        this PC's key, deletes the file and returns the key code to compare with the iPhone."""
+        path = self.root / KEY_TRANSFER_FILE
+        if not path.exists():
+            raise FileNotFoundError(f"no pairing file at {path}: tap Pair your PC in the iPhone app first")
+        private = open_key_transfer(path.read_bytes(), code)
+        store_key(self.home, "nas-x25519.key", private)
+        self._private = private
+        path.unlink()
+        return fingerprint(public_key_bytes(private))
 
     def publish_public_key(self) -> tuple[Path, str]:
         """Writes this PC's public key into the vault for the iPhone. Returns (path, fingerprint)."""

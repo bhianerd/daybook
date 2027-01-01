@@ -82,7 +82,9 @@ def build_parser() -> argparse.ArgumentParser:
     uk.add_argument("--from", dest="start", type=_parse_start, required=True)
     uk.add_argument("--to", dest="end", type=_parse_start, required=True)
     sub.add_parser("vault", help="what's in the encrypted vault, and what's kept")
-    sub.add_parser("keys", help="make this PC's key for iPhone uploads and put its public half in the vault")
+    pa = sub.add_parser("pair", help="take the iPhone's recording key, with the code from Pair your PC in the iPhone app")
+    pa.add_argument("code", help="the one-time pairing code the iPhone shows")
+    sub.add_parser("keys", help="(older setups) make a PC key and put its public half in the vault; the iPhone now makes the key itself, so use pair")
 
     pr = sub.add_parser("process", help="transcribe and label one day's audio")
     pr.add_argument("folder", type=Path, nargs="?", help="a folder of plain audio (omit with --vault-day)")
@@ -189,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
               + (" by Codex" if p["by"] else ""))
         return 0
 
-    if args.cmd in ("import", "keep", "unkeep", "vault", "keys"):
+    if args.cmd in ("import", "keep", "unkeep", "vault", "keys", "pair"):
         return _vault_command(args, cfg)
 
     from .actions import Daybook
@@ -282,6 +284,15 @@ def _vault_command(args, cfg) -> int:
     from .vault import Vault, import_folder
 
     vault = Vault.from_config(cfg)
+    if args.cmd == "pair":
+        try:
+            fp = vault.pair(args.code)
+        except (FileNotFoundError, ValueError) as e:
+            print(f"Couldn't pair: {e}")
+            return 1
+        print(f"Paired. This PC now has the iPhone's recording key. Key code: {fp}")
+        print("It should match the key code on the iPhone's NAS screen. The pairing file on the NAS is deleted.")
+        return 0
     if args.cmd == "keys":
         path, fp = vault.publish_public_key()
         print(f"This PC's key for iPhone uploads is ready. Its public half is in {path}.")

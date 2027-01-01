@@ -1,5 +1,6 @@
 """The encrypted raw-audio vault: round trip, 30-day expiry, keep marks, watch keep files."""
 
+import os
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -247,3 +248,30 @@ def test_day_context_opens_renders_and_expires(tmp_path):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.expired(nas, 30, later) == [nas / "context" / (name + ".dbk2")]
+
+
+def test_pairing_with_the_iphone_key(tmp_path):
+    from daybook.vault import (KEY_TRANSFER_FILE, Vault, fingerprint, make_key_transfer, open_key_transfer,
+                               open_sealed, public_key_bytes, seal_bytes)
+
+    iphone_key = os.urandom(32)
+    code = "AB12-CD34-EF56-GH78-JK9M"
+    blob = make_key_transfer(iphone_key, code, iterations=1000)
+    assert b"PLAIN" not in blob and iphone_key.hex().encode() not in blob
+    # Lower case, spaces and O for 0 still work; a wrong code doesn't.
+    assert open_key_transfer(blob, "ab12 cd34 ef56 gh78 jk9m") == iphone_key
+    with pytest.raises(ValueError):
+        open_key_transfer(blob, "AB12-CD34-EF56-GH78-JK9N")
+
+    vault = Vault(tmp_path / "home", root=tmp_path / "nas")
+    old = vault.private_key  # an older setup's PC key is kept aside, not lost
+    (vault.root / KEY_TRANSFER_FILE).write_bytes(blob)
+    fp = vault.pair(code)
+    assert fp == fingerprint(public_key_bytes(iphone_key))
+    assert not (vault.root / KEY_TRANSFER_FILE).exists()
+    assert list((tmp_path / "home" / "keys").glob("nas-x25519.key.replaced-*"))
+    # A fresh vault object reads the paired key back and opens what the iPhone sealed.
+    again = Vault(tmp_path / "home", root=tmp_path / "nas")
+    sealed = seal_bytes(public_key_bytes(iphone_key), "daybook-20270101T100000Z-0001.m4a", b"audio")
+    assert open_sealed(again.private_key, "daybook-20270101T100000Z-0001.m4a", sealed) == b"audio"
+    assert again.private_key != old

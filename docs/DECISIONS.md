@@ -141,3 +141,8 @@ Whisper detects the language per 30-second window (`multilingual=True`), so Engl
 ## Day context: calendar, workouts, photo times
 
 The iPhone writes one `context-YYYY-MM-DD.json` a day (calendar event titles and times, workout types and lengths, and photo creation times, never the photos), sealed to this PC's key and uploaded to `context/` on the NAS. `daybook process --vault-day` adds a Day section to transcript.md. Context files expire with the audio, on the PC and in `prune_nas.py`. Text messages aren't collected here: Abs's Notion journal already includes his iMessages.
+
+## The iPhone makes the recording key; the PC pairs later (Jan 2027)
+
+Abs wants the NAS to work on its own, without his PC. The iPhone now makes the X25519 key itself, keeps the private half as a synchronizable keychain item (iCloud Keychain, end-to-end encrypted, so it survives a lost or replaced iPhone when iCloud Keychain is on) and seals every upload to it. The PC gets the key once with `daybook pair CODE`: the iPhone writes the key to the NAS locked with a one-time 100-bit code (PBKDF2-SHA256, 600,000 rounds, then AES-256-GCM), the PC opens it, keeps the key with DPAPI and deletes the file. An older PC key in keys/ is kept aside as `.replaced-<time>`, not overwritten. `daybook keys` stays for older setups only.
+
