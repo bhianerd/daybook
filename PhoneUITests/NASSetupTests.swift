@@ -26,9 +26,13 @@ final class NASSetupTests: XCTestCase {
         user.tap(); user.typeText("tester")
         let password = app.secureTextFields["nasPassword"]
         password.tap(); password.typeText("wrong-pass")
-        app.buttons["nasSave"].tap()
+        let save = app.buttons["nasSave"]
+        XCTAssertTrue(save.isEnabled, "Save should be on once a password is typed; screen was:\n\(app.debugDescription)")
+        save.tap()
         let settingsHeadline = app.descendants(matching: .any)["nasSettingsHeadline"]
-        XCTAssertTrue(waitFor(settingsHeadline, contains: "can't reach the NAS", timeout: 30), "got: \(settingsHeadline.label)")
+        XCTAssertTrue(waitFor(settingsHeadline, contains: "can't reach the NAS", timeout: 30),
+                      "got: \(settingsHeadline.label); screen was:\n\(app.debugDescription)")
+        if !settingsHeadline.label.contains("can't reach") { return }  // the rest can't pass; the screen dump says why
 
         // 2. The right address, the wrong password.
         address.tap()
