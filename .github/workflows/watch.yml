@@ -47,8 +47,10 @@ jobs:
           print(phones[-1][1]["udid"] if phones else "")')
           test -n "$id" || { echo "::error::No iPhone simulator on this runner"; exit 1; }
           echo "PHONE_SIM=$id" >> "$GITHUB_ENV"
-      - name: Run the iPhone UI test (Listen screen with test tones)
+      - name: Run the iPhone UI tests (Listen with test tones, NAS setup against a stand-in WebDAV folder)
         run: |
+          python3 scripts/fake_webdav.py 8089 &
+          sleep 1
           xcodebuild -project Daybook.xcodeproj -scheme Daybook -destination "id=$PHONE_SIM" \
             -resultBundlePath build/phone-tests.xcresult CODE_SIGNING_ALLOWED=NO test
       - name: Build the iPhone app with the watch app inside (unsigned)

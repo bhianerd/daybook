@@ -338,3 +338,38 @@ final class BatteryReportManualSendTests: XCTestCase {
         XCTAssertTrue(r.summary.contains("Sent to iPhone by hand off the charger 1 time"), r.summary)
     }
 }
+
+final class NASStatusTests: XCTestCase {
+    func testSavedPasswordNeverReadsNotSetUp() {
+        var s = NASStatus()
+        XCTAssertEqual(s.headline, "Not set up: add the NAS address")
+        s.hasAddress = true; s.hasUser = true
+        XCTAssertEqual(s.headline, "Add the NAS user name and password")
+        s.hasPassword = true
+        XCTAssertEqual(s.headline, "Password saved. Checking the sign-in…")
+        s.signIn = .ok(keyOnNAS: false)
+        XCTAssertEqual(s.headline, "Signed in to the NAS. Waiting for your PC's key")
+        XCTAssertFalse(s.isProblem)
+        s.signIn = .ok(keyOnNAS: true)
+        XCTAssertTrue(s.headline.hasPrefix("Signed in. Your PC's key is on the NAS"))
+        s.codeWaiting = true
+        XCTAssertTrue(s.headline.hasPrefix("Signed in. Check the PC's code"))
+        s.keyConfirmed = true
+        XCTAssertTrue(s.headline.hasPrefix("Ready"))
+    }
+
+    func testFailedSignInSaysWhy() {
+        var s = NASStatus()
+        s.hasAddress = true; s.hasUser = true; s.hasPassword = true
+        s.signIn = .failed(NASStatus.reason(httpStatus: 401))
+        XCTAssertEqual(s.headline, "Can't sign in to the NAS: the NAS didn't accept the user name or password")
+        XCTAssertTrue(s.isProblem)
+        XCTAssertTrue(NASStatus.reason(httpStatus: nil).contains("Tailscale"))
+        XCTAssertTrue(NASStatus.reason(httpStatus: 404).contains("folder"))
+    }
+
+    func testAudioLine() {
+        XCTAssertEqual(NASStatus.audioLine(onIPhone: 1, sentToNAS: 0), "1 recording on this iPhone waiting, 0 sent to the NAS")
+        XCTAssertEqual(NASStatus.audioLine(onIPhone: 133, sentToNAS: 2), "133 recordings on this iPhone waiting, 2 sent to the NAS")
+    }
+}

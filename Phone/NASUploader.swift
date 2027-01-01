@@ -21,11 +21,46 @@ final class NASUploader: ObservableObject {
         var username: String = ""
     }
 
-    @Published var settings: Settings { didSet { save() } }
+    @Published var settings: Settings {
+        didSet {
+            save()
+            // A new address or user name hasn't been checked yet.
+            if settings != oldValue { signIn = nil }
+            refreshState()
+        }
+    }
     @Published private(set) var fingerprint: String?
     @Published private(set) var status = "Not set up"
     @Published private(set) var lastUpload: Date?
     @Published private(set) var busy = false
+    /// The headline state for the main screen. Only sign-in checks and setup steps change
+    /// it, never an automatic upload attempt.
+    @Published private(set) var state = NASStatus()
+    /// Recordings this iPhone has sent to the NAS (the NAS confirmed each one), all time.
+    @Published private(set) var sentCount = UserDefaults.standard.integer(forKey: "nas.sentCount")
+
+    /// The last sign-in check, saved so it survives the app closing.
+    private var signIn: NASStatus.SignIn? {
+        get {
+            guard let d = UserDefaults.standard.data(forKey: "nas.signIn") else { return nil }
+            return try? JSONDecoder().decode(NASStatus.SignIn.self, from: d)
+        }
+        set {
+            if let newValue { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "nas.signIn") }
+            else { UserDefaults.standard.removeObject(forKey: "nas.signIn") }
+        }
+    }
+
+    func refreshState() {
+        var s = NASStatus()
+        s.hasAddress = !trimmedURL.isEmpty
+        s.hasUser = !settings.username.trimmingCharacters(in: .whitespaces).isEmpty
+        s.hasPassword = hasPassword
+        s.signIn = signIn
+        s.codeWaiting = pendingFingerprint != nil
+        s.keyConfirmed = isSetUp
+        state = s
+    }
 
     private var publicKey: Data? {
         get { UserDefaults.standard.data(forKey: "nas.publicKey") }
@@ -33,6 +68,14 @@ final class NASUploader: ObservableObject {
     }
 
     private init() {
+        // iPhone UI test: start from a clean NAS setup (-DaybookResetNAS YES).
+        if UserDefaults.standard.bool(forKey: "DaybookResetNAS") {
+            for k in ["nas.settings", "nas.publicKey", "nas.keyURL", "nas.signIn", "nas.checkedAt", "nas.sentCount", "nas.lastUpload"] {
+                UserDefaults.standard.removeObject(forKey: k)
+            }
+            SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                           kSecAttrService as String: "daybook.nas", kSecAttrAccount as String: "webdav"] as CFDictionary)
+        }
         if let d = UserDefaults.standard.data(forKey: "nas.settings"),
            let s = try? JSONDecoder().decode(Settings.self, from: d) {
             settings = s
@@ -45,6 +88,7 @@ final class NASUploader: ObservableObject {
         }
         lastUpload = UserDefaults.standard.object(forKey: "nas.lastUpload") as? Date
         UIDevice.current.isBatteryMonitoringEnabled = true
+        refreshState()
     }
 
     private func save() {
@@ -78,6 +122,33 @@ final class NASUploader: ObservableObject {
         add[kSecValueData as String] = Data(password.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(add as CFDictionary, nil)
+        signIn = nil
+        refreshState()
+    }
+
+    /// Checks the address, user name and password by themselves: asks the NAS for the
+    /// daybook folder (WebDAV PROPFIND), then whether the PC's key file is there yet. The
+    /// result stays on the main screen until the next check.
+    func checkSignIn() async {
+        guard !trimmedURL.isEmpty, hasPassword else { refreshState(); return }
+        do {
+            let (_, resp) = try await request("PROPFIND", path: "", headers: ["Depth": "0"])
+            guard [200, 207].contains(resp.statusCode) else {
+                signIn = .failed(NASStatus.reason(httpStatus: resp.statusCode))
+                refreshState()
+                return
+            }
+            let (_, key) = try await request("HEAD", path: "daybook-public-key.txt")
+            signIn = .ok(keyOnNAS: key.statusCode == 200)
+        } catch NASError.auth {
+            signIn = .failed(NASStatus.reason(httpStatus: 401))
+        } catch NASError.badURL {
+            signIn = .failed("the NAS address doesn't look right")
+        } catch {
+            signIn = .failed(NASStatus.reason(httpStatus: nil, networkError: error.localizedDescription))
+        }
+        UserDefaults.standard.set(Date(), forKey: "nas.checkedAt")
+        refreshState()
     }
 
     var hasPassword: Bool { password() != nil }
@@ -102,9 +173,12 @@ final class NASUploader: ObservableObject {
             let (data, resp) = try await request("GET", path: "daybook-public-key.txt")
             if resp.statusCode == 404 {
                 // Sign-in worked; the PC just hasn't put its key there yet.
+                signIn = .ok(keyOnNAS: false)
+                refreshState()
                 status = "Signed in to the NAS. Waiting for your PC's key: run `daybook keys` on your PC, then tap Connect again."
                 return
             }
+            signIn = .ok(keyOnNAS: resp.statusCode == 200)
             guard resp.statusCode == 200 else { throw NASError.http(resp.statusCode, "fetching the PC's key") }
             let parts = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
             guard parts.count == 3, parts[0] == "daybook-x25519", let pk = Data(base64Encoded: parts[1]), pk.count == 32,
@@ -114,8 +188,12 @@ final class NASUploader: ObservableObject {
             pendingKey = pk
             pendingURL = trimmedURL
             pendingFingerprint = parts[2]
+            refreshState()
             status = "Check this code matches the one your PC printed, then tap The codes match."
         } catch {
+            if case NASError.auth = error { signIn = .failed(NASStatus.reason(httpStatus: 401)) }
+            else if (error as? URLError) != nil { signIn = .failed(NASStatus.reason(httpStatus: nil)) }
+            refreshState()
             status = "Couldn't connect: \(error.localizedDescription)"
         }
     }
@@ -151,6 +229,7 @@ final class NASUploader: ObservableObject {
         keyURL = url
         fingerprint = pendingFingerprint
         pendingKey = nil; pendingURL = nil; pendingFingerprint = nil
+        refreshState()
         status = "Ready"
     }
 
@@ -170,9 +249,8 @@ final class NASUploader: ObservableObject {
     /// copies the NAS confirmed. Returns how many recordings went up.
     @discardableResult
     func uploadAll(from folder: URL, manual: Bool = false) async -> Int {
-        guard isSetUp, let recipient = publicKey, let dest = try? destination(recipient: recipient) else {
-            status = "Set up the NAS first"; return 0
-        }
+        // Not set up yet: leave the screen as it is (the sign-in result stays on show).
+        guard isSetUp, let recipient = publicKey, let dest = try? destination(recipient: recipient) else { return 0 }
         guard manual || onCharger else { status = "Waiting for the charger"; return 0 }
         guard !busy else { return 0 }
         busy = true
@@ -194,6 +272,8 @@ final class NASUploader: ObservableObject {
                     try await put(sealed, path: "\(day)/\(name).dbk2", dest)
                     try fm.removeItem(at: local)
                     sent += 1
+                    sentCount += 1
+                    UserDefaults.standard.set(sentCount, forKey: "nas.sentCount")
                 } else if name.range(of: DayContext.pattern, options: .regularExpression) != nil {
                     let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
                     try await makeFolder("context", dest)
@@ -240,7 +320,7 @@ final class NASUploader: ObservableObject {
         guard head.statusCode == 200, size == data.count else { throw NASError.incomplete }
     }
 
-    private func request(_ method: String, path: String, body: Data? = nil,
+    private func request(_ method: String, path: String, body: Data? = nil, headers: [String: String] = [:],
                          dest: Destination? = nil) async throws -> (Data, HTTPURLResponse) {
         let d = try dest ?? destination()
         guard let url = URL(string: path, relativeTo: d.base) else { throw NASError.badURL }
@@ -248,6 +328,7 @@ final class NASUploader: ObservableObject {
         req.httpMethod = method
         req.httpBody = body
         req.setValue(d.auth, forHTTPHeaderField: "Authorization")
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw NASError.badURL }
         if http.statusCode == 401 { throw NASError.auth }

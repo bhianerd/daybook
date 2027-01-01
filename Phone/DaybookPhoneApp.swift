@@ -30,6 +30,8 @@ struct DaybookPhoneApp: App {
                 Task {
                     if prompts { await context.askAllOnce() }
                     await context.write(to: inbox.audioDir)
+                    // Not set up yet: check the sign-in again so the screen shows where it stands.
+                    if !nas.isSetUp && nas.hasPassword { await nas.checkSignIn() }
                     await nas.uploadAll(from: inbox.audioDir)
                     inbox.refresh()
                 }
@@ -207,9 +209,21 @@ struct PhoneView: View {
                     NavigationLink {
                         NASSettingsView()
                     } label: {
-                        LabeledContent("Status", value: nas.isSetUp ? (nas.lastUpload.map { "Last sent \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Ready") : "Not set up")
+                        Text(nas.state.headline)
+                            .foregroundStyle(nas.state.isProblem ? Color.orange : Color.primary)
                     }
-                    Text(nas.status).font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("nasHeadline")
+                    Text(NASStatus.audioLine(onIPhone: inbox.chunkCount, sentToNAS: nas.sentCount))
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("nasAudioLine")
+                    if nas.isSetUp {
+                        if let last = nas.lastUpload {
+                            Text("Last sent \(last.formatted(date: .abbreviated, time: .shortened)). \(nas.status)")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        } else {
+                            Text(nas.status).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 Section {
                     Toggle("Log places I visit", isOn: $places.enabled)
@@ -278,25 +292,41 @@ struct NASSettingsView: View {
         guard !password.isEmpty else { return }
         nas.setPassword(password)
         password = ""
-        savedNote = "Password saved on this iPhone."
+        savedNote = "Password saved on this iPhone. Checking the sign-in…"
+        Task {
+            await nas.checkSignIn()
+            savedNote = "Password saved on this iPhone."
+        }
     }
 
     var body: some View {
         Form {
             Section {
+                Text(nas.state.headline)
+                    .foregroundStyle(nas.state.isProblem ? Color.orange : Color.primary)
+                    .accessibilityIdentifier("nasSettingsHeadline")
+                Button("Check the sign-in") { Task { await nas.checkSignIn() } }
+                    .disabled(nas.busy || nas.settings.baseURL.isEmpty || !nas.hasPassword)
+                    .accessibilityIdentifier("checkSignIn")
+            }
+            Section {
                 TextField("http://your-nas.your-tailnet.ts.net:5005/daybook", text: $nas.settings.baseURL)
                     .keyboardType(.URL)
+                    .accessibilityIdentifier("nasAddress")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 TextField("NAS user name", text: $nas.settings.username)
+                    .accessibilityIdentifier("nasUser")
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 SecureField(nas.hasPassword ? "Password saved (type to change)" : "NAS password", text: $password)
+                    .accessibilityIdentifier("nasPassword")
                     .submitLabel(.done)
                     .onSubmit(savePassword)
                 Button("Save") { savePassword() }
+                    .accessibilityIdentifier("nasSave")
                     .disabled(password.isEmpty)
-                if let savedNote { Text(savedNote).font(.footnote).foregroundStyle(.green) }
+                if let savedNote { Text(savedNote).font(.footnote).foregroundStyle(.green).accessibilityIdentifier("savedNote") }
             } header: {
                 Text("WebDAV folder on the NAS")
             } footer: {
