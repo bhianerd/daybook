@@ -26,6 +26,13 @@ final class Pipeline: @unchecked Sendable {
         queue.async { self.process(window, rms: rms) }
     }
 
+    /// Hands back the batch held in memory right now, without stopping anything: the
+    /// speech gate keeps its state and the next window starts a new batch, so there's no
+    /// gap. For "Send to iPhone", which saves the latest audio before sending.
+    func flushNow() -> AudioWindow? {
+        queue.sync { batches.flush() }
+    }
+
     /// Hands back what's held in memory as a final batch (on pause), or drops it.
     func finish(keep: Bool) {
         queue.sync {

@@ -22,3 +22,5 @@ xcuserdata/
 # Made by XcodeGen from project.yml
 Phone/Info.plist
 Watch/Info.plist
+Widget/Info.plist
+__pycache__/

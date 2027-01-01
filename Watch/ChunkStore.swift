@@ -9,6 +9,8 @@ final class ChunkStore {
 
     let chunksDir: URL
     let logURL: URL
+    /// "Keep this conversation" marks waiting to go to the iPhone (keep-YYYYMMDDTHHMMSSZ.json).
+    let keepsDir: URL
     private let writeQueue = DispatchQueue(label: "daybook.write", qos: .utility)
     private var nextIndex = 0
     /// Deletions the user made: audio from `from` onwards, deleted at `at`. Only touched on writeQueue.
@@ -19,6 +21,8 @@ final class ChunkStore {
     init(root: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]) {
         chunksDir = root.appendingPathComponent("Chunks", isDirectory: true)
         logURL = root.appendingPathComponent("Logs", isDirectory: true).appendingPathComponent("test-log.jsonl")
+        keepsDir = root.appendingPathComponent("Keeps", isDirectory: true)
+        try? FileManager.default.createDirectory(at: keepsDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: chunksDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         nextIndex = (chunkNames().compactMap { ChunkName.parse($0)?.index }.max() ?? -1) + 1
@@ -128,11 +132,86 @@ final class ChunkStore {
         }
     }
 
-    /// Deletes chunks older than `days` (only ones that never reached the iPhone are still here).
+    // MARK: keep marks
+
+    struct KeepMark: Codable { var from: Date; var to: Date; var note: String }
+
+    static func isKeepName(_ name: String) -> Bool {
+        name.range(of: #"^keep-\d{8}T\d{6}Z\.json$"#, options: .regularExpression) != nil
+    }
+
+    /// Saves a keep mark. The PC pipeline keeps any recording it covers past the 30-day delete.
+    @discardableResult
+    func writeKeepMark(from: Date, to: Date, now: Date = Date()) throws -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        let name = "keep-\(f.string(from: now)).json"
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        try enc.encode(KeepMark(from: from, to: to, note: "")).write(to: keepsDir.appendingPathComponent(name), options: .atomic)
+        return name
+    }
+
+    func keepNames() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: keepsDir.path)) ?? []).filter(Self.isKeepName).sorted()
+    }
+
+    func keepURL(for name: String) -> URL { keepsDir.appendingPathComponent(name) }
+
+    /// Marks the iPhone already has. They stay here too, still protecting their audio from
+    /// the 30-day delete, until their time is over and none of that audio is left on the watch.
+    var sentKeepsDir: URL { keepsDir.appendingPathComponent("Sent", isDirectory: true) }
+
+    private func sentKeepNames() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: sentKeepsDir.path)) ?? []).filter(Self.isKeepName).sorted()
+    }
+
+    /// Every mark, waiting or sent: both protect the audio they cover.
+    func keepMarks() -> [KeepMark] {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let urls = keepNames().map(keepURL(for:)) + sentKeepNames().map { sentKeepsDir.appendingPathComponent($0) }
+        return urls.compactMap { try? dec.decode(KeepMark.self, from: Data(contentsOf: $0)) }
+    }
+
+    /// The iPhone saved these marks: stop sending them, but keep their protection.
+    func markKeepsSent(_ names: [String]) {
+        try? FileManager.default.createDirectory(at: sentKeepsDir, withIntermediateDirectories: true)
+        for n in names where Self.isKeepName(n) {
+            let dest = sentKeepsDir.appendingPathComponent(n)
+            try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.moveItem(at: keepURL(for: n), to: dest)
+        }
+    }
+
+    func deleteKeeps(_ names: [String]) {
+        for n in names where Self.isKeepName(n) { try? FileManager.default.removeItem(at: keepURL(for: n)) }
+    }
+
+    /// Deletes chunks older than `days` (only ones that never reached the iPhone are still here),
+    /// except ones a keep mark covers.
     func prune(olderThanDays days: Int, now: Date = Date()) -> Int {
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
-        let old = chunkNames().filter { (ChunkName.parse($0)?.start ?? now) < cutoff }
+        let marks = keepMarks()
+        let old = chunkNames().filter { name in
+            let start = ChunkName.parse(name)?.start ?? now
+            let kept = marks.contains { start < $0.to && start.addingTimeInterval(120) > $0.from }
+            return start < cutoff && !kept
+        }
         delete(old)
+        // Drop sent marks whose time is over and whose audio has all left the watch.
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let starts = chunkNames().compactMap { ChunkName.parse($0)?.start }
+        for n in sentKeepNames() {
+            let url = sentKeepsDir.appendingPathComponent(n)
+            guard let m = try? dec.decode(KeepMark.self, from: Data(contentsOf: url)), m.to < now else { continue }
+            if !starts.contains(where: { $0 < m.to && $0.addingTimeInterval(120) > m.from }) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
         return old.count
     }
 

@@ -163,7 +163,7 @@ final class LogAndReportTests: XCTestCase {
         XCTAssertEqual(r.interruptions, 1)
         XCTAssertEqual(r.resumesFailed, 1)
         XCTAssertEqual(r.recordingHours, 90.0 / 60, accuracy: 1e-6)  // the mic stopped at the interruption
-        XCTAssertTrue(r.summary.contains("10.0% an hour"))
+        XCTAssertTrue(r.summary.contains("about 10% an hour"), r.summary)
         XCTAssertEqual(TestStep.allCases.map(\.mode), [.listen, .gateOnly, .all, .speech, .speech])
     }
 
@@ -206,5 +206,135 @@ final class LogAndReportTests: XCTestCase {
         XCTAssertEqual(r.recordingHours, 10.0 / 60, accuracy: 1e-6)
         // Readings after the failed restart aren't counted as recording drain.
         XCTAssertEqual(r.steps.reduce(0) { $0 + $1.hours }, 5.0 / 60, accuracy: 1e-6)
+    }
+}
+
+final class RecordingHoursTests: XCTestCase {
+    private var cal: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "America/Chicago")!
+        return c
+    }()
+
+    private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        cal.date(from: DateComponents(year: 2027, month: 1, day: day, hour: hour, minute: minute))!
+    }
+
+    func testDaytimeWindow() {
+        let h = RecordingHours(startHour: 8, endHour: 23)
+        XCTAssertFalse(h.contains(at(5, 7, 59), calendar: cal))
+        XCTAssertTrue(h.contains(at(5, 8), calendar: cal))
+        XCTAssertTrue(h.contains(at(5, 22, 59), calendar: cal))
+        XCTAssertFalse(h.contains(at(5, 23), calendar: cal))
+    }
+
+    func testWindowPastMidnight() {
+        let h = RecordingHours(startHour: 20, endHour: 2)
+        XCTAssertTrue(h.contains(at(5, 23), calendar: cal))
+        XCTAssertTrue(h.contains(at(6, 1), calendar: cal))
+        XCTAssertFalse(h.contains(at(6, 2), calendar: cal))
+        XCTAssertEqual(h.windowDay(for: at(6, 1), calendar: cal), cal.startOfDay(for: at(5, 12)))
+    }
+
+    func testHoursAreOffByDefault() {
+        XCTAssertFalse(RecordingHours().enabled)
+    }
+
+    func testOpeningStartsOffTheChargerAtAnyHour() {
+        let none = RecordingHours()
+        XCTAssertTrue(AutoRecording.shouldStartOnOpen(hours: none, now: at(5, 3), onCharger: false, offByUser: false, calendar: cal))
+        XCTAssertFalse(AutoRecording.shouldStartOnOpen(hours: none, now: at(5, 3), onCharger: true, offByUser: false, calendar: cal))
+        // With hours on, only inside them.
+        let h = RecordingHours(startHour: 8, endHour: 23)
+        XCTAssertTrue(AutoRecording.shouldStartOnOpen(hours: h, now: at(5, 9), onCharger: false, offByUser: false, calendar: cal))
+        XCTAssertFalse(AutoRecording.shouldStartOnOpen(hours: h, now: at(5, 6), onCharger: false, offByUser: false, calendar: cal))
+    }
+
+    func testTurnedOffByHandStaysOff() {
+        let none = RecordingHours()
+        XCTAssertFalse(AutoRecording.shouldStartOnOpen(hours: none, now: at(5, 9), onCharger: false, offByUser: true, calendar: cal))
+        XCTAssertFalse(AutoRecording.shouldStartOnOpen(hours: none, now: at(9, 9), onCharger: false, offByUser: true, calendar: cal))
+    }
+
+    func testOffChargerReminderOncePerUnplugAndNeverWhenTurnedOff() {
+        let none = RecordingHours()
+        func remind(_ charger: Bool, rec: Bool = false, off: Bool = false, done: Bool = false) -> Bool {
+            AutoRecording.shouldRemindOffCharger(hours: none, now: at(5, 9), onCharger: charger, recording: rec,
+                                                 offByUser: off, remindedSinceCharger: done, calendar: cal)
+        }
+        XCTAssertTrue(remind(false))
+        XCTAssertFalse(remind(true))
+        XCTAssertFalse(remind(false, rec: true))
+        XCTAssertFalse(remind(false, off: true))
+        XCTAssertFalse(remind(false, done: true))
+        let h = RecordingHours(startHour: 8, endHour: 23)
+        XCTAssertFalse(AutoRecording.shouldRemindOffCharger(hours: h, now: at(5, 3), onCharger: false, recording: false,
+                                                            offByUser: false, remindedSinceCharger: false, calendar: cal))
+    }
+
+    func testStopsOnlyOnAChange() {
+        let h = RecordingHours(startHour: 8, endHour: 23)
+        XCTAssertEqual(AutoRecording.shouldStop(hours: h, wasInside: true, isInside: false, wasOnCharger: false, isOnCharger: false, runningTest: false), .endOfHours)
+        // Started by hand outside the hours: keeps going.
+        XCTAssertNil(AutoRecording.shouldStop(hours: h, wasInside: false, isInside: false, wasOnCharger: false, isOnCharger: false, runningTest: false))
+        XCTAssertEqual(AutoRecording.shouldStop(hours: h, wasInside: true, isInside: true, wasOnCharger: false, isOnCharger: true, runningTest: false), .charger)
+        XCTAssertNil(AutoRecording.shouldStop(hours: h, wasInside: true, isInside: true, wasOnCharger: true, isOnCharger: true, runningTest: false))
+        // A battery test the wearer started isn't cut off by the end of the hours.
+        XCTAssertNil(AutoRecording.shouldStop(hours: h, wasInside: true, isInside: false, wasOnCharger: false, isOnCharger: false, runningTest: true))
+    }
+
+    func testHourLabels() {
+        XCTAssertEqual(AutoRecording.label(hour: 0), "12 AM")
+        XCTAssertEqual(AutoRecording.label(hour: 8), "8 AM")
+        XCTAssertEqual(AutoRecording.label(hour: 12), "12 PM")
+        XCTAssertEqual(AutoRecording.label(hour: 23), "11 PM")
+    }
+}
+
+final class BatteryReportResolutionTests: XCTestCase {
+    /// A watch that reports its battery in 5-point steps: a short step that crossed no
+    /// step change mustn't read as 0% an hour, and older runs before the latest one-tap
+    /// test are left out.
+    func testCoarseBatteryStepsAndLatestTestOnly() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ m: Double) -> Date { t0.addingTimeInterval(m * 60) }
+        var ev: [LogEvent] = [
+            // An old manual run of B that must not be counted.
+            LogEvent(t: at(-300), kind: .settings, detail: "step=B"),
+            LogEvent(t: at(-300), kind: .start, battery: 1.0, power: "unplugged"),
+            LogEvent(t: at(-200), kind: .battery, battery: 0.90, power: "unplugged"),
+            LogEvent(t: at(-199), kind: .pause, battery: 0.90, power: "unplugged"),
+            LogEvent(t: at(0), kind: .note, detail: "auto test started: 2 steps of 2100 s"),
+            LogEvent(t: at(0), kind: .settings, detail: "step=B"),
+            LogEvent(t: at(0), kind: .start, battery: 0.80, power: "unplugged"),
+        ]
+        for m in stride(from: 5.0, through: 35, by: 5) {
+            ev.append(LogEvent(t: at(m), kind: .battery, battery: 0.80, power: "unplugged"))
+        }
+        ev.append(LogEvent(t: at(35), kind: .settings, detail: "step=D"))
+        for (i, m) in stride(from: 35.0, through: 95, by: 5).enumerated() {
+            ev.append(LogEvent(t: at(m), kind: .battery, battery: i < 6 ? 0.80 : 0.75, power: "unplugged"))
+        }
+        let r = BatteryReport(events: ev)
+        XCTAssertTrue(r.latestTestOnly)
+        XCTAssertEqual(r.resolution, 5)
+        XCTAssertEqual(r.steps.map(\.name), ["B", "D"])
+        XCTAssertTrue(r.summary.contains("B: under the watch's 5% step"), r.summary)
+        XCTAssertTrue(r.summary.contains("All steps: about"), r.summary)
+        XCTAssertFalse(r.summary.contains("0.0% an hour"), r.summary)
+    }
+}
+
+final class BatteryReportManualSendTests: XCTestCase {
+    func testCountsCopiesByHandOffTheCharger() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let ev = [
+            LogEvent(t: t0, kind: .start, battery: 1.0, power: "unplugged"),
+            LogEvent(t: t0.addingTimeInterval(60), kind: .sync, detail: LogEvent.sendOffChargerDetail),
+            LogEvent(t: t0.addingTimeInterval(120), kind: .sync, detail: "send by hand"),
+        ]
+        let r = BatteryReport(events: ev)
+        XCTAssertEqual(r.sendsOffCharger, 1)
+        XCTAssertTrue(r.summary.contains("Sent to iPhone by hand off the charger 1 time"), r.summary)
     }
 }

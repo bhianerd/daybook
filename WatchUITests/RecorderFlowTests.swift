@@ -5,7 +5,7 @@ import XCTest
 final class RecorderFlowTests: XCTestCase {
     func testStartWriteChunksAndPause() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5"]
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookNoHours", "YES"]
         app.launch()
 
         let button = app.buttons["recordButton"]
@@ -34,6 +34,119 @@ final class RecorderFlowTests: XCTestCase {
         let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Paused'"), object: status)
         XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 8), .completed)
         attachScreenshot(app, name: "paused")
+    }
+
+    /// The one-tap battery test with 4-second steps: it moves through B to E and stops by itself.
+    func testAutomaticBatteryTestRunsAllStepsAndStops() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookAutoStepSeconds", "4", "-DaybookNoHours", "YES"]
+        app.launch()
+        let open = app.buttons["Battery test"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        for _ in 0..<3 where !open.isHittable { app.swipeUp() }
+        open.tap()
+        let run = app.buttons["runAutoTest"]
+        XCTAssertTrue(run.waitForExistence(timeout: 10))
+        run.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["autoTestStatus"].waitForExistence(timeout: 10),
+                      "should show the running test")
+        attachScreenshot(app, name: "auto test running")
+        // 4 steps x 4 s, plus slack: the run button comes back when it's done.
+        XCTAssertTrue(run.waitForExistence(timeout: 45), "the test should finish by itself")
+        attachScreenshot(app, name: "auto test finished")
+        // Only a run that went through every step says it finished (stopping early doesn't).
+        let message = app.descendants(matching: .any)["testResult"]
+        XCTAssertTrue(message.waitForExistence(timeout: 10), "should show the result")
+        XCTAssertTrue(message.label.hasPrefix("Battery test finished"), "got: \(message.label)")
+    }
+
+    /// Off the charger, opening the app starts recording with no tap.
+    func testOpeningOffTheChargerStartsByItself() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookHoursAllDay", "YES"]
+        app.launch()
+        let status = app.descendants(matching: .any)["statusLabel"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'REC'"), object: status)
+        if XCTWaiter.wait(for: [shown], timeout: 10) != .completed {
+            XCTFail("should start recording on open; screen was:\n\(app.debugDescription)")
+        }
+        attachScreenshot(app, name: "started on open")
+        app.buttons["recordButton"].tap()
+        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Paused'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 8), .completed)
+    }
+
+    /// Send to iPhone while recording: the audio still in memory is saved at once (a new
+    /// chunk appears well before the 60-second batch would end), and recording carries on
+    /// without stopping, so later audio is still saved.
+    func testSendWhileRecordingSavesTheLatestAudioAndKeepsRecording() throws {
+        let app = XCUIApplication()
+        // Talking for 2 minutes and 60 s batches: nothing is written by itself during the test.
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "60", "-DaybookHoursAllDay", "YES",
+                               "-DaybookSyntheticTalkSeconds", "120"]
+        app.launch()
+        let status = app.descendants(matching: .any)["statusLabel"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        let rec = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'REC'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [rec], timeout: 10), .completed, "should start on open")
+        let chunks = app.descendants(matching: .any)["chunkCount"]
+        func count() -> Int { Int(chunks.label.replacingOccurrences(of: "Chunks: ", with: "")) ?? 0 }
+        let before = count()
+        sleep(3)
+        XCTAssertEqual(count(), before, "nothing should be written yet")
+        let send = app.buttons["sendToIPhone"]
+        for _ in 0..<3 where !send.isHittable { app.swipeUp() }
+        send.tap()
+        let saved = NSPredicate { _, _ in count() > before }
+        expectation(for: saved, evaluatedWith: nil)
+        waitForExpectations(timeout: 8)
+        XCTAssertEqual(status.label, "REC", "the mic must keep running after Send")
+        XCTAssertTrue(app.descendants(matching: .any)["sendProgress"].waitForExistence(timeout: 5), "should say how the copy is going")
+        attachScreenshot(app, name: "sent while recording")
+        // Recording carried on: pausing now saves the audio heard since the Send.
+        let afterSend = count()
+        sleep(3)
+        for _ in 0..<3 where !app.buttons["recordButton"].isHittable { app.swipeDown() }
+        app.buttons["recordButton"].tap()
+        let more = NSPredicate { _, _ in count() > afterSend }
+        expectation(for: more, evaluatedWith: nil)
+        waitForExpectations(timeout: 10)
+    }
+
+    /// On the charger, opening Daybook leaves the mic off and says so.
+    func testOnTheChargerOpeningDoesNotStart() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookHoursAllDay", "YES", "-DaybookFakeCharger", "YES"]
+        app.launch()
+        let status = app.descendants(matching: .any)["statusLabel"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        sleep(3)
+        XCTAssertEqual(status.label, "On charger")
+        attachScreenshot(app, name: "on charger")
+    }
+
+    /// Turned off by hand, it stays off when Daybook opens again off the charger.
+    func testTurnedOffByHandStaysOffOnReopen() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5", "-DaybookHoursAllDay", "YES"]
+        app.launch()
+        let status = app.descendants(matching: .any)["statusLabel"]
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        let rec = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'REC'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [rec], timeout: 10), .completed)
+        app.buttons["recordButton"].tap()
+        let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Paused'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 8), .completed)
+        app.terminate()
+        app.launchArguments = ["-DaybookSynthetic", "YES", "-DaybookBatchSeconds", "5"]
+        app.launch()
+        XCTAssertTrue(status.waitForExistence(timeout: 15))
+        sleep(3)
+        XCTAssertEqual(status.label, "Paused", "turned off by hand should stay off")
+        app.buttons["recordButton"].tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'REC'"), object: status)], timeout: 8), .completed)
+        app.buttons["recordButton"].tap()
     }
 
     private func attachScreenshot(_ app: XCUIApplication, name: String) {

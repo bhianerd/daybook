@@ -3,6 +3,9 @@ import Foundation
 /// One line of the battery-test log (JSON Lines). Holds no audio and no words:
 /// only times, battery levels, settings and what happened to the recording.
 public struct LogEvent: Codable, Equatable, Sendable {
+    /// Detail of a `.sync` event for a copy to the iPhone started by hand off the charger.
+    public static let sendOffChargerDetail = "send by hand off charger"
+
     public enum Kind: String, Codable, Sendable {
         case start            // recording started (user tapped Start)
         case pause            // user tapped Pause

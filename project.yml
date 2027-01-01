@@ -7,8 +7,8 @@ options:
     watchOS: "10.0"
 settings:
   base:
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.10.0"
+    CURRENT_PROJECT_VERSION: "12"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: KDH8H294B2
     CODE_SIGN_STYLE: Automatic
@@ -19,6 +19,8 @@ targets:
     sources:
       - path: Phone
       - path: Core/Sources/DaybookCore
+    entitlements:
+      path: Phone/DaybookPhone.entitlements
     info:
       path: Phone/Info.plist
       properties:
@@ -30,6 +32,21 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: [com.abhikamboji.daybook.nasupload]
+        NSCalendarsFullAccessUsageDescription: Daybook adds your calendar events to your day log, so your diary knows what each conversation was part of.
+        NSHealthShareUsageDescription: Daybook adds your workouts to your day log.
+        # Daybook never writes to Health, but Apple rejects a HealthKit app without this key.
+        NSHealthUpdateUsageDescription: Daybook doesn't write anything to Health. It only reads your workouts for your day log.
+        NSPhotoLibraryUsageDescription: Daybook notes when you took photos (just the times, never the photos) for your day log.
+        NSLocationWhenInUseUsageDescription: Daybook notes the places you spend time at, for context in your day log.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Daybook notes the places you spend time at, even when the app is closed, for context in your day log. Only your PC can read them.
+        # Plain http only to Tailscale names (the tunnel itself is encrypted); https elsewhere.
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.abhikamboji.daybook
@@ -42,7 +59,10 @@ targets:
     platform: watchOS
     sources:
       - path: Watch
+      - path: Shared
       - path: Core/Sources/DaybookCore
+    entitlements:
+      path: Watch/DaybookWatch.entitlements
     info:
       path: Watch/Info.plist
       properties:
@@ -60,6 +80,28 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.abhikamboji.daybook.watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: DaybookWidget
+  DaybookWidget:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: Widget
+      - path: Shared
+    entitlements:
+      path: Widget/DaybookWidget.entitlements
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Daybook
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abhikamboji.daybook.watchkitapp.widget
+        SKIP_INSTALL: YES
   DaybookWatchUITests:
     type: bundle.ui-testing
     platform: watchOS
@@ -70,6 +112,16 @@ targets:
         TEST_TARGET_NAME: DaybookWatch
     dependencies:
       - target: DaybookWatch
+  DaybookPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhoneUITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.abhikamboji.daybook.uitests
+        TEST_TARGET_NAME: Daybook
+    dependencies:
+      - target: Daybook
 schemes:
   Daybook:
     build:
@@ -78,6 +130,9 @@ schemes:
         DaybookWatch: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [DaybookPhoneUITests]
     archive:
       config: Release
   DaybookWatch:
