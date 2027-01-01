@@ -24,6 +24,9 @@ final class DayContext: ObservableObject {
     }
 
     /// Asks for calendar, Health (workouts) and photos together, once, with location.
+    /// Whether calendar, Health and photos have been asked for (the answers don't matter).
+    var asked: Bool { UserDefaults.standard.bool(forKey: "context.asked") }
+
     func askAllOnce() async {
         guard enabled, !UserDefaults.standard.bool(forKey: "context.asked") else { return }
         UserDefaults.standard.set(true, forKey: "context.asked")

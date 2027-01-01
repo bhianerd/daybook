@@ -10,6 +10,13 @@ struct DaybookPhoneApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        // UI tests: -DaybookSkipOnboarding YES goes straight home; -DaybookResetOnboarding YES
+        // shows onboarding as after an update (only the steps not done yet).
+        let d = UserDefaults.standard
+        if d.bool(forKey: "DaybookSkipOnboarding") { d.set(true, forKey: Onboarding.doneKey) }
+        if d.bool(forKey: "DaybookResetOnboarding") { d.removeObject(forKey: Onboarding.doneKey) }
+        if d.bool(forKey: "DaybookPermissionsAsked") { d.set(true, forKey: "context.asked") }
+        if d.bool(forKey: "DaybookFreshInstall") { d.removeObject(forKey: "context.asked") }
         // Has to be registered before launch finishes.
         NASUploader.registerBackgroundTask(folder: PhoneInbox.shared.audioDir)
         // Set up at launch so a visit that relaunches the app in the background is caught.
@@ -18,14 +25,15 @@ struct DaybookPhoneApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PhoneView().environmentObject(inbox).environmentObject(nas).environmentObject(places).environmentObject(context)
+            HomeView().environmentObject(inbox).environmentObject(nas).environmentObject(places).environmentObject(context)
         }
         .onChange(of: phase) { _, newPhase in
             switch newPhase {
             case .active:
-                // Every permission Daybook needs, asked together on first open.
-                // (The iPhone UI test skips them: -DaybookNoPrompts YES.)
+                // Permissions are asked together in onboarding; this only catches anything
+                // still unasked once onboarding is done (never during UI tests).
                 let prompts = !UserDefaults.standard.bool(forKey: "DaybookNoPrompts")
+                    && UserDefaults.standard.bool(forKey: Onboarding.doneKey)
                 if prompts { places.askIfNeeded() }
                 Task {
                     if prompts { await context.askAllOnce() }
@@ -182,104 +190,6 @@ extension PhoneInbox: WCSessionDelegate {
             // The watch only sends while it charges; if the iPhone is charging too, go now.
             await NASUploader.shared.uploadAll(from: self.audioDir)
             self.refresh()
-        }
-    }
-}
-
-struct PhoneView: View {
-    @EnvironmentObject private var inbox: PhoneInbox
-    @EnvironmentObject private var nas: NASUploader
-    @EnvironmentObject private var places: PlaceLogger
-    @EnvironmentObject private var context: DayContext
-    @State private var confirmDelete = false
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("Battery test") {
-                    Text(inbox.report.summary).font(.callout)
-                    if inbox.hasLog {
-                        ShareLink("Share the test log", item: inbox.logURL)
-                    } else {
-                        Text("Put the watch on its charger with Daybook open, and the log arrives here.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Section("NAS") {
-                    NavigationLink {
-                        NASSettingsView()
-                    } label: {
-                        Text(nas.state.headline)
-                            .foregroundStyle(nas.state.isProblem ? Color.orange : Color.primary)
-                    }
-                    .accessibilityIdentifier("nasHeadline")
-                    Text(NASStatus.audioLine(onIPhone: inbox.chunkCount, sentToNAS: nas.sentCount))
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("nasAudioLine")
-                    if nas.isSetUp {
-                        Button("Send to the NAS now") {
-                            Task { await nas.uploadAll(from: inbox.audioDir, manual: true); inbox.refresh() }
-                        }
-                        .disabled(nas.busy || inbox.chunkCount == 0)
-                        if let last = nas.lastUpload {
-                            Text("Last sent \(last.formatted(date: .abbreviated, time: .shortened)). \(nas.status)")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        } else {
-                            Text(nas.status).font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                Section {
-                    Toggle("Log places I visit", isOn: $places.enabled)
-                    Text(places.statusText).font(.footnote).foregroundStyle(.secondary)
-                } header: {
-                    Text("Places")
-                } footer: {
-                    Text("Where you spent time and for how long, for the day log. Locked with the audio's key, and deleted after 30 days like it.")
-                }
-                Section {
-                    Toggle("Add calendar, workouts and photo times", isOn: $context.enabled)
-                    if let d = context.lastWritten { Text("Last saved for \(d)").font(.footnote).foregroundStyle(.secondary) }
-                } header: {
-                    Text("Day context")
-                } footer: {
-                    Text("Event names and times, workout types and lengths, and when you took photos (never the photos). Locked with the audio's key.")
-                }
-                Section("Audio from the watch") {
-                    Text("\(inbox.chunkCount) chunks, \(String(format: "%.1f", inbox.totalMB)) MB")
-                    NavigationLink {
-                        RecordingsView()
-                    } label: {
-                        Label("Listen to recordings", systemImage: "play.circle")
-                    }
-                    Button {
-                        inbox.askWatchToSend()
-                    } label: {
-                        Label("Send to iPhone now", systemImage: "applewatch.and.arrow.forward")
-                    }
-                    .accessibilityIdentifier("askWatchToSend")
-                    if let line = inbox.copyLine {
-                        Text(line).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let note = inbox.copyNote {
-                        Text(note).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let t = inbox.lastReceived {
-                        Text("Last received \(t.formatted(date: .omitted, time: .shortened))").foregroundStyle(.secondary)
-                    }
-                    Button("Delete all audio on iPhone", role: .destructive) { confirmDelete = true }
-                }
-                Section {
-                    Text("The log has battery levels, times and settings only: no audio and no words.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .navigationTitle("Daybook")
-            .refreshable { inbox.refresh() }
-            .confirmationDialog("Delete all audio on this iPhone?", isPresented: $confirmDelete) {
-                Button("Delete all", role: .destructive) { inbox.deleteAllAudio() }
-            }
         }
     }
 }

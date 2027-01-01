@@ -1,32 +1,27 @@
 import XCTest
 
-/// The Listen screen with two 3-second test tones: tapping the older one plays it, then
-/// carries on into the newer one, then stops. Tapping a playing clip stops it.
+/// The home screen with two 3-second test tones that follow on from each other: they show
+/// as one stretch, which plays through both and stops. Tapping it while playing stops it.
 final class ListenTests: XCTestCase {
-    func testPlaysOnIntoTheNextClipThenStops() throws {
+    func testAStretchPlaysThroughItsClipsThenStops() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-DaybookSampleClips", "YES", "-DaybookNoPrompts", "YES"]
+        app.launchArguments = ["-DaybookSampleClips", "YES", "-DaybookNoPrompts", "YES", "-DaybookSkipOnboarding", "YES"]
         app.launch()
-        let listen = app.buttons["Listen to recordings"]
-        for _ in 0..<4 where !listen.waitForExistence(timeout: 3) || !listen.isHittable { app.swipeUp() }
-        listen.tap()
-        // Names are daybook-<UTC time>-<n>.m4a; the test tones start at 1_800_000_000 s.
-        let older = app.buttons["clip-daybook-20270115T080000Z-0000.m4a"]
-        let newer = app.buttons["clip-daybook-20270115T080003Z-0001.m4a"]
-        XCTAssertTrue(older.waitForExistence(timeout: 10), "screen was:\n\(app.debugDescription)")
-        older.tap()
-        XCTAssertTrue(wait(older, for: "playing", timeout: 3))
-        XCTAssertTrue(wait(newer, for: "playing", timeout: 8), "should carry on into the next clip")
-        XCTAssertTrue(wait(newer, for: "stopped", timeout: 8), "should stop after the last clip")
-        // Tap to play, tap again to stop.
-        newer.tap()
-        XCTAssertTrue(wait(newer, for: "playing", timeout: 3))
-        newer.tap()
-        XCTAssertTrue(wait(newer, for: "stopped", timeout: 3))
+        // Named daybook-<UTC time>-<n>.m4a; the test tones start at 1_800_000_000 s.
+        let stretch = app.buttons["stretch-daybook-20270115T080000Z-0000.m4a"]
+        XCTAssertTrue(stretch.waitForExistence(timeout: 15), "screen was:\n\(app.debugDescription)")
+        XCTAssertTrue(stretch.label.contains("6 seconds"), "got: \(stretch.label)")
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "listen"
+        shot.name = "iphone home"
         shot.lifetime = .keepAlways
         add(shot)
+        stretch.tap()
+        XCTAssertTrue(wait(stretch, for: "playing", timeout: 3))
+        XCTAssertTrue(wait(stretch, for: "stopped", timeout: 12), "should stop after the last clip")
+        stretch.tap()
+        XCTAssertTrue(wait(stretch, for: "playing", timeout: 3))
+        stretch.tap()
+        XCTAssertTrue(wait(stretch, for: "stopped", timeout: 3))
     }
 
     private func wait(_ element: XCUIElement, for value: String, timeout: TimeInterval) -> Bool {

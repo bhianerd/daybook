@@ -12,33 +12,32 @@ struct ContentView: View {
                 VStack(spacing: 12) {
                     RecordButton()
                     StatusLine()
-                    if let m = c.lastMessage {
-                        Label(m, systemImage: c.lastMessageWarns ? "exclamationmark.triangle.fill" : "checkmark.circle")
+                    if let m = c.lastMessage, c.lastMessageWarns {
+                        Label(m, systemImage: "exclamationmark.triangle.fill")
                             .font(Theme.body())
-                            .foregroundStyle(c.lastMessageWarns ? Theme.warning : .secondary)
+                            .foregroundStyle(Theme.warning)
                             .multilineTextAlignment(.center)
                             .accessibilityIdentifier("lastMessage")
                     }
-                    Stats()
                     SendButton()
-                    Button(action: c.keepThisConversation) {
-                        Label("Keep this conversation", systemImage: "bookmark.fill")
-                            .font(Theme.body(.footnote).weight(.semibold))
-                            .frame(maxWidth: .infinity)
+                    if recording {
+                        Button(action: c.keepThisConversation) {
+                            Label("Keep this conversation", systemImage: "bookmark.fill")
+                                .font(Theme.body(.footnote).weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                        }
+                        .tint(Theme.warning)
+                        .accessibilityIdentifier("keepButton")
                     }
-                    .tint(Theme.warning)
-                    .accessibilityIdentifier("keepButton")
-                    VStack(spacing: 6) {
-                        NavigationLink { TestView() } label: { MenuRow(title: "Battery test", symbol: "battery.75percent", tint: Theme.paused) }
-                        NavigationLink { SettingsView() } label: { MenuRow(title: "Settings", symbol: "slider.horizontal.3", tint: .blue) }
-                        NavigationLink { DeleteView() } label: { MenuRow(title: "Delete", symbol: "trash.fill", tint: Theme.recording) }
+                    NavigationLink { SettingsView() } label: {
+                        MenuRow(title: "Settings", symbol: "gearshape.fill", tint: .gray)
                     }
-                    Label("Tell people you're recording. In California, everyone in a private conversation has to agree.",
-                          systemImage: "person.2.wave.2")
-                        .font(Theme.body(.caption2))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .padding(.top, 4)
+                    .accessibilityIdentifier("settings")
+                    // For the UI tests only: how many clips are waiting on the watch.
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityElement()
+                        .accessibilityIdentifier("chunkCount")
+                        .accessibilityLabel("Chunks: \(c.chunkCount)")
                 }
                 .padding(.horizontal, 4)
             }
@@ -84,10 +83,10 @@ private struct RecordButton: View {
                     .padding(9)
                     .shadow(color: tint.opacity(0.6), radius: recording ? 10 : 4)
                 VStack(spacing: 3) {
-                    Image(systemName: recording ? "pause.fill" : "mic.fill")
+                    Image(systemName: recording ? "stop.fill" : "mic.fill")
                         .font(.system(size: 26, weight: .bold))
                         .contentTransition(.symbolEffect(.replace))
-                    Text(recording ? "Pause" : (c.status == .interrupted ? "Resume" : "Start"))
+                    Text(recording ? "Stop" : (c.status == .interrupted ? "Resume" : "Start"))
                         .font(Theme.title(.headline))
                 }
                 .foregroundStyle(recording ? .white : .black)
@@ -97,7 +96,7 @@ private struct RecordButton: View {
         .buttonStyle(.plain)
         .sensoryFeedback(.impact, trigger: recording)
         .accessibilityIdentifier("recordButton")
-        .accessibilityLabel(recording ? "Pause recording" : "Start recording")
+        .accessibilityLabel(recording ? "Stop recording" : "Start recording")
     }
 }
 
@@ -126,16 +125,32 @@ private struct SendButton: View {
     }
 }
 
-/// The app's own recording indicator (watchOS adds its orange mic icon too).
+/// What Daybook is doing, in a word, and one plain line under it.
 private struct StatusLine: View {
     @EnvironmentObject private var c: RecorderController
 
-    private var modeLine: String {
-        switch c.settings.mode {
-        case .speech: return c.hearingSpeech ? "Speech only: saving" : "Speech only: listening"
-        case .all: return "Saving all audio"
-        case .listen: return "Test: mic on, saving nothing"
-        case .gateOnly: return c.hearingSpeech ? "Test: speech heard, saving nothing" : "Test: listening, saving nothing"
+    private var title: String {
+        switch c.status {
+        case .recording: return "Recording"
+        case .interrupted: return "Stopped"
+        case .failed: return "Can't record"
+        case .idle: return c.charging ? "On charger" : "Off"
+        }
+    }
+
+    private var detail: String? {
+        switch c.status {
+        case .recording:
+            switch c.settings.mode {
+            case .speech: return c.hearingSpeech ? "Saving: someone's talking" : "Listening for voices"
+            case .all: return "Saving everything"
+            case .listen, .gateOnly: return "Battery test: saving nothing"
+            }
+        case .interrupted: return "A call or Siri stopped the mic. Tap Resume."
+        case .failed(let why): return why
+        case .idle:
+            if c.charging { return "Mic off while charging. It starts when you open Daybook off the charger." }
+            return c.offByUser ? "You turned it off. Tap Start to record." : "Tap Start to record."
         }
     }
 
@@ -147,70 +162,31 @@ private struct StatusLine: View {
                         .foregroundStyle(Theme.recording)
                         .symbolEffect(.variableColor.iterative, isActive: c.hearingSpeech)
                 }
-                Text(c.status == .recording ? "REC" : (c.status == .idle && c.charging ? "On charger" : c.status.label))
+                Text(title)
                     .font(Theme.title(.headline))
                     .accessibilityIdentifier("statusLabel")
                 if c.status == .recording, let start = c.startedAt {
                     Text(start, style: .timer).font(Theme.title(.headline).monospacedDigit())
                 }
             }
-            if c.status == .recording {
-                Text(modeLine)
+            if let detail {
+                Text(detail)
                     .font(Theme.body())
-                    .foregroundStyle(.secondary)
-            } else if c.status == .idle && c.charging {
-                Text("Mic off. Recording starts when you open Daybook off the charger.")
-                    .font(Theme.body()).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            } else if c.status == .idle && c.offByUser {
-                Text("Off until you turn it on.")
-                    .font(Theme.body()).foregroundStyle(.secondary)
+                    .foregroundStyle(c.status == .interrupted || isFailed ? Theme.warning : .secondary)
+                    .multilineTextAlignment(.center)
             }
             if c.notSaving {
-                Label("Not saving audio right now", systemImage: "exclamationmark.triangle.fill")
+                Label("Not saving audio: storage may be full. Open Daybook on your iPhone and copy it over.",
+                      systemImage: "exclamationmark.triangle.fill")
                     .font(Theme.body())
                     .foregroundStyle(Theme.warning)
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("notSavingLabel")
             }
-            if case .failed(let why) = c.status {
-                Text(why).font(Theme.body()).foregroundStyle(Theme.recording).multilineTextAlignment(.center)
-            }
         }
     }
-}
 
-/// Battery and saved chunks as two small capsules.
-private struct Stats: View {
-    @EnvironmentObject private var c: RecorderController
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let b = c.battery {
-                Pill(symbol: c.lowPower ? "battery.25percent" : "battery.100percent",
-                     text: "\(Int((b * 100).rounded()))%\(c.lowPower ? " LP" : "")",
-                     tint: c.lowPower ? Theme.warning : Theme.paused)
-            }
-            Pill(symbol: "square.stack.fill", text: "\(c.chunkCount)", tint: .blue)
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier("chunkCount")
-                .accessibilityLabel("Chunks: \(c.chunkCount)")
-        }
-    }
-}
-
-private struct Pill: View {
-    let symbol: String
-    let text: String
-    let tint: Color
-
-    var body: some View {
-        Label(text, systemImage: symbol)
-            .font(Theme.body(.caption).weight(.medium).monospacedDigit())
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(tint.opacity(0.18), in: Capsule())
-    }
+    private var isFailed: Bool { if case .failed = c.status { return true } else { return false } }
 }
 
 /// The 3-hour battery test: pick a step, see drain per hour so far.
@@ -296,47 +272,51 @@ private struct SettingsView: View {
 
     var body: some View {
         Form {
-            if c.autoTest != nil {
-                Text("The battery test is running, so these settings are locked until it ends.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Picker("Save", selection: $c.settings.mode) {
-                Text("Speech only").tag(RecorderSettings.Mode.speech)
-                Text("All audio").tag(RecorderSettings.Mode.all)
-            }
-            .disabled(c.autoTest != nil)
-            Picker("Engine", selection: $c.settings.engine) {
-                Text("Engine (default)").tag(RecorderSettings.Engine.engine)
-                Text("System recorder").tag(RecorderSettings.Engine.recorder)
-            }
-            .disabled(c.autoTest != nil)
-            Picker("Write every", selection: $c.settings.batchSeconds) {
-                ForEach(RecorderSettings.batchChoices, id: \.self) { s in
-                    Text("\(Int(s)) s").tag(s)
-                }
-            }
-            .disabled(c.autoTest != nil)
             Section {
+                Picker("Save", selection: $c.settings.mode) {
+                    Text("When people talk").tag(RecorderSettings.Mode.speech)
+                    Text("Everything").tag(RecorderSettings.Mode.all)
+                }
+                .disabled(c.autoTest != nil)
                 Toggle("Only during set hours", isOn: $c.hours.enabled)
                     .accessibilityIdentifier("hoursToggle")
                 if c.hours.enabled {
-                    Picker("Start", selection: $c.hours.startHour) {
+                    Picker("From", selection: $c.hours.startHour) {
                         ForEach(0..<24, id: \.self) { h in Text(AutoRecording.label(hour: h)).tag(h) }
                     }
-                    Picker("Stop", selection: $c.hours.endHour) {
+                    Picker("Until", selection: $c.hours.endHour) {
                         ForEach(0..<24, id: \.self) { h in Text(AutoRecording.label(hour: h)).tag(h) }
                     }
                 }
-                Toggle("Stop on the charger", isOn: $c.hours.stopOnCharger)
             } header: {
-                Text("Recording hours")
+                Text("Recording")
             } footer: {
-                Text("Off by default: Daybook records whenever the watch is off its charger and turns the mic off on the charger. With set hours on, it only records inside them, and you get a tap-to-start reminder at the start time. watchOS won't let it turn the mic on by itself, so it starts when you open Daybook, and reminds you if the watch is off the charger and not recording. If you turn it off, it stays off until you turn it on.")
+                Text("Daybook records whenever the watch is off its charger, and the mic is off on the charger. watchOS only lets the mic start while Daybook is open, so open it (or tap the widget) after charging. If you turn it off, it stays off until you tap Start.")
             }
             Section {
-                Button("Send to iPhone now") { c.sendToIPhone() }
+                NavigationLink("Delete recordings") { DeleteView() }
             } footer: {
-                Text("Audio goes to your iPhone by itself while the watch charges, or any time you tap Send to iPhone. Sending off the charger uses some battery. System recorder can't do speech only.")
+                Text("Tell people you're recording. In California, everyone in a private conversation has to agree.")
+            }
+            Section {
+                NavigationLink("Battery test") { TestView() }
+                    .accessibilityIdentifier("batteryTest")
+                Picker("Engine", selection: $c.settings.engine) {
+                    Text("Engine (default)").tag(RecorderSettings.Engine.engine)
+                    Text("System recorder").tag(RecorderSettings.Engine.recorder)
+                }
+                .disabled(c.autoTest != nil)
+                Picker("Write every", selection: $c.settings.batchSeconds) {
+                    ForEach(RecorderSettings.batchChoices, id: \.self) { s in
+                        Text("\(Int(s)) s").tag(s)
+                    }
+                }
+                .disabled(c.autoTest != nil)
+            } header: {
+                Text("Testing")
+            } footer: {
+                Text(c.autoTest != nil ? "The battery test is running, so these are locked until it ends."
+                                       : "For trying things out. The defaults are best for every day. System recorder can't save only when people talk.")
             }
         }
         .navigationTitle("Settings")
