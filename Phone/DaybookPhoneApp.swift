@@ -17,6 +17,9 @@ struct DaybookPhoneApp: App {
         if d.bool(forKey: "DaybookResetOnboarding") { d.removeObject(forKey: Onboarding.doneKey) }
         if d.bool(forKey: "DaybookPermissionsAsked") { d.set(true, forKey: "context.asked") }
         if d.bool(forKey: "DaybookFreshInstall") { d.removeObject(forKey: "context.asked") }
+        if d.bool(forKey: "DaybookNoKeptCopies") {  // the NAS test: play from the NAS, not the kept copies
+            for dir in [PhoneInbox.uploadedDir, NASLibrary.cacheDir] { try? FileManager.default.removeItem(at: dir) }
+        }
         // Has to be registered before launch finishes.
         NASUploader.registerBackgroundTask(folder: PhoneInbox.shared.audioDir)
         // Set up at launch so a visit that relaunches the app in the background is caught.
@@ -69,6 +72,11 @@ final class PhoneInbox: NSObject, ObservableObject {
 
     nonisolated let audioDir: URL
     nonisolated let logURL: URL
+    /// Recordings already on the NAS, kept here for `keepDays` so they play instantly.
+    nonisolated static let uploadedDir: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Uploaded", isDirectory: true)
+    nonisolated static let keepDays = 7
+    @Published private(set) var uploadedMB: Double = 0
 
     override init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -76,6 +84,7 @@ final class PhoneInbox: NSObject, ObservableObject {
         logURL = docs.appendingPathComponent("watch-test-log.jsonl")
         super.init()
         try? FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: Self.uploadedDir, withIntermediateDirectories: true)
         SampleClips.writeIfAsked(to: audioDir)
         if WCSession.isSupported() {
             WCSession.default.delegate = self
@@ -92,14 +101,17 @@ final class PhoneInbox: NSObject, ObservableObject {
             sum + ((try? FileManager.default.attributesOfItem(atPath: audioDir.appendingPathComponent(n).path)[.size] as? Int) ?? 0)
         }
         totalMB = Double(bytes) / 1_000_000
+        uploadedMB = Double(Self.pruneUploaded()) / 1_000_000
         if let data = try? Data(contentsOf: logURL) {
             report = BatteryReport(events: LogEvent.parse(lines: String(decoding: data, as: UTF8.self)))
         }
     }
 
     func deleteAllAudio() {
-        for n in (try? FileManager.default.contentsOfDirectory(atPath: audioDir.path)) ?? [] {
-            try? FileManager.default.removeItem(at: audioDir.appendingPathComponent(n))
+        for dir in [audioDir, Self.uploadedDir, NASLibrary.cacheDir] {
+            for n in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(n))
+            }
         }
         refresh()
     }
@@ -133,6 +145,35 @@ final class PhoneInbox: NSObject, ObservableObject {
 }
 
 extension PhoneInbox {
+    /// Moves an uploaded recording into Uploaded/, stamped now, instead of deleting it.
+    nonisolated static func keepAfterUpload(_ local: URL, name: String) throws {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: uploadedDir, withIntermediateDirectories: true)
+        let dest = uploadedDir.appendingPathComponent(name)
+        if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+        try fm.moveItem(at: local, to: dest)
+        try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: dest.path)
+    }
+
+    /// Deletes kept copies older than `keepDays` (by when they were uploaded). Returns the
+    /// bytes still kept.
+    @discardableResult
+    nonisolated static func pruneUploaded(now: Date = Date()) -> Int {
+        let fm = FileManager.default
+        let cutoff = now.addingTimeInterval(-Double(keepDays) * 86_400)
+        var kept = 0
+        for n in (try? fm.contentsOfDirectory(atPath: uploadedDir.path)) ?? [] {
+            let url = uploadedDir.appendingPathComponent(n)
+            let attrs = try? fm.attributesOfItem(atPath: url.path)
+            if let d = attrs?[.modificationDate] as? Date, d < cutoff {
+                try? fm.removeItem(at: url)
+            } else {
+                kept += (attrs?[.size] as? Int) ?? 0
+            }
+        }
+        return kept
+    }
+
     /// Moves a received file into place. An existing copy is replaced only once the new
     /// one is safely there, so a failed save never loses the copy already saved.
     nonisolated static func save(_ source: URL, to dest: URL) throws {

@@ -35,6 +35,12 @@ public struct Stretch: Equatable, Sendable {
     }
 
     /// "23 minutes", "1 minute", "40 seconds".
+    /// "8:00 AM to 8:23 AM", or just "8:00 AM" when it starts and ends in the same minute.
+    public func timeRange(_ format: (Date) -> String) -> String {
+        let a = format(start), b = format(end)
+        return a == b ? a : "\(a) to \(b)"
+    }
+
     public static func length(_ seconds: TimeInterval) -> String {
         if seconds < 60 { return "\(Int(seconds.rounded())) seconds" }
         let m = Int((seconds / 60).rounded())
@@ -47,6 +53,18 @@ public struct Stretch: Equatable, Sendable {
 
 /// The one status line at the top of the iPhone's home screen.
 public enum HomeStatus {
+    /// A warning when the recording key might not survive losing the iPhone. The app can
+    /// see whether the key is an iCloud Keychain item and whether the PC took its copy,
+    /// but not whether iCloud Keychain is on, so it says "only if" and lets you confirm.
+    public static func keyWarning(keyReady: Bool, synced: Bool, pcPaired: Bool, acknowledged: Bool) -> String? {
+        guard keyReady, !pcPaired else { return nil }
+        if !synced {
+            return "Your recording key is only on this iPhone. If you lose it, the recordings on your NAS can't be opened. Pair your PC to keep a second copy."
+        }
+        if acknowledged { return nil }
+        return "Your recording key is backed up only if iCloud Keychain is on. If it's off and you lose this iPhone, the recordings on your NAS can't be opened. Check that it's on, or pair your PC for a second copy."
+    }
+
     /// - Parameters:
     ///   - waitingSeconds: audio on the iPhone not yet on the NAS.
     public static func line(nas: NASStatus, waitingSeconds: TimeInterval, waitingClips: Int) -> (text: String, needsYou: Bool) {

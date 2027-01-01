@@ -33,6 +33,9 @@ final class NASUploader: ObservableObject {
     /// The recording key's code, for checking the PC got the same key when paired.
     @Published private(set) var fingerprint: String?
     @Published private(set) var keyError: String?
+    /// Whether the PC took its copy of the key (the pairing file was written, then deleted by
+    /// `daybook pair`): a second copy that survives losing the iPhone.
+    @Published private(set) var pcPaired = UserDefaults.standard.bool(forKey: "nas.pcPaired")
     /// Shown once after "Pair your PC": the one-time code to type on the PC.
     @Published private(set) var pairingCode: String?
     @Published private(set) var status = "Not set up"
@@ -78,7 +81,7 @@ final class NASUploader: ObservableObject {
         // iPhone UI test: start from a clean NAS setup (-DaybookResetNAS YES).
         if UserDefaults.standard.bool(forKey: "DaybookResetNAS") {
             for k in ["nas.settings", "nas.publicKey", "nas.keyURL", "nas.recordingPublicKey", "nas.signIn",
-                      "nas.checkedAt", "nas.sentCount", "nas.lastUpload"] {
+                      "nas.checkedAt", "nas.sentCount", "nas.lastUpload", "nas.pcPaired", "nas.pairingPending", "key.backupChecked"] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             SecItemDelete([kSecClass as String: kSecClassGenericPassword,
@@ -96,6 +99,8 @@ final class NASUploader: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "nas.keyURL")
         if let pk = publicKey { fingerprint = Self.fingerprint(of: pk) }
         lastUpload = UserDefaults.standard.object(forKey: "nas.lastUpload") as? Date
+        sentCount = UserDefaults.standard.integer(forKey: "nas.sentCount")  // after the test reset above
+        pcPaired = UserDefaults.standard.bool(forKey: "nas.pcPaired")
         UIDevice.current.isBatteryMonitoringEnabled = true
         refreshState()
     }
@@ -164,6 +169,7 @@ final class NASUploader: ObservableObject {
                 return
             }
             signIn = .ok
+            await checkPairing()
         } catch NASError.auth {
             signIn = .failed(NASStatus.reason(httpStatus: 401))
         } catch NASError.badURL {
@@ -199,6 +205,7 @@ final class NASUploader: ObservableObject {
             let file = try RecordingKey.pairingFile(key: key, code: code)
             try await put(file, path: RecordingKey.pairingFileName, try destination())
             pairingCode = code
+            UserDefaults.standard.set(true, forKey: "nas.pairingPending")
             status = "On your PC, run: daybook pair \(code)"
         } catch {
             status = "Couldn't write the pairing file: \(error.localizedDescription)"
@@ -264,7 +271,9 @@ final class NASUploader: ObservableObject {
                     let day = dayFormat.string(from: chunk.start)
                     try await makeFolder(day, dest)
                     try await put(sealed, path: "\(day)/\(name).dbk2", dest)
-                    try fm.removeItem(at: local)
+                    // Kept on the iPhone for a week in Uploaded/ (so it can still be played
+                    // right away), then deleted; the NAS copy is the one that counts.
+                    try PhoneInbox.keepAfterUpload(local, name: name)
                     sent += 1
                     sentCount += 1
                     UserDefaults.standard.set(sentCount, forKey: "nas.sentCount")
@@ -299,6 +308,33 @@ final class NASUploader: ObservableObject {
             status = sent > 0 ? "Sent \(sent) recording(s) to the NAS" : "Nothing waiting"
         }
         return sent
+    }
+
+    /// After Pair your PC: once the PC has deleted the pairing file, it has the key.
+    func checkPairing() async {
+        guard UserDefaults.standard.bool(forKey: "nas.pairingPending"),
+              let (_, resp) = try? await request("HEAD", path: RecordingKey.pairingFileName) else { return }
+        if resp.statusCode == 404 {
+            pcPaired = true
+            UserDefaults.standard.set(true, forKey: "nas.pcPaired")
+            UserDefaults.standard.removeObject(forKey: "nas.pairingPending")
+        }
+    }
+
+    // MARK: reading back (for NASLibrary)
+
+    /// The entries in a NAS folder ("" is the daybook folder). The folder itself is among
+    /// them; callers pick what they want by name.
+    func list(_ path: String) async throws -> [PropfindParser.Entry] {
+        let (data, resp) = try await request("PROPFIND", path: path, headers: ["Depth": "1"])
+        guard [200, 207].contains(resp.statusCode) else { throw NASError.http(resp.statusCode, "listing \(path)") }
+        return PropfindParser.parse(data)
+    }
+
+    func fetch(_ path: String) async throws -> Data {
+        let (data, resp) = try await request("GET", path: path)
+        guard resp.statusCode == 200 else { throw NASError.http(resp.statusCode, "fetching a recording") }
+        return data
     }
 
     private func makeFolder(_ path: String, _ dest: Destination) async throws {

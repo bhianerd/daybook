@@ -409,3 +409,25 @@ final class StretchTests: XCTestCase {
         XCTAssertTrue(bad.text.contains("didn't accept"))
     }
 }
+
+final class KeyWarningAndRangeTests: XCTestCase {
+    func testKeyWarning() {
+        XCTAssertNil(HomeStatus.keyWarning(keyReady: false, synced: false, pcPaired: false, acknowledged: false))
+        XCTAssertNil(HomeStatus.keyWarning(keyReady: true, synced: false, pcPaired: true, acknowledged: false))
+        XCTAssertTrue(HomeStatus.keyWarning(keyReady: true, synced: false, pcPaired: false, acknowledged: true)!
+            .hasPrefix("Your recording key is only on this iPhone"), "confirming iCloud can't hide a key that isn't in it")
+        XCTAssertTrue(HomeStatus.keyWarning(keyReady: true, synced: true, pcPaired: false, acknowledged: false)!
+            .contains("only if iCloud Keychain is on"))
+        XCTAssertNil(HomeStatus.keyWarning(keyReady: true, synced: true, pcPaired: false, acknowledged: true))
+    }
+
+    func testShortStretchShowsOneTime() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let f = DateFormatter(); f.dateFormat = "h:mm a"; f.timeZone = TimeZone(identifier: "UTC")
+        let short = Stretch(clips: [Stretch.Clip(name: "a", start: t0, seconds: 6)])
+        XCTAssertEqual(short.timeRange(f.string(from:)), "8:00 AM")
+        let long = Stretch(clips: [Stretch.Clip(name: "a", start: t0, seconds: 600)])
+        XCTAssertEqual(long.timeRange(f.string(from:)), "8:00 AM to 8:10 AM")
+    }
+}
+
