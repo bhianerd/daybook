@@ -218,6 +218,19 @@ private struct TestView: View {
                         Text(m).font(Theme.body(.caption2)).foregroundStyle(.secondary)
                             .accessibilityIdentifier("testResult")
                     }
+                    Button {
+                        if c.onCharger {
+                            WatchSync.shared.sendAll(reason: "test screen")
+                            c.say("Sending the results to your iPhone. Open Daybook on the iPhone to see them.")
+                        } else {
+                            c.say("Put the watch on its charger first, then tap again.")
+                        }
+                    } label: {
+                        Label("Send results to iPhone", systemImage: "iphone.and.arrow.forward")
+                            .font(Theme.body(.footnote))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .accessibilityIdentifier("sendResults")
                     Text("Runs steps B to E by itself, about 35 minutes each (about 2 hours 20 minutes), then stops and tells you. Keep the watch off the charger and on your wrist. If Low Power Mode is on, the whole run counts as a Low Power run.")
                         .font(Theme.body(.caption2)).foregroundStyle(.secondary)
                 }

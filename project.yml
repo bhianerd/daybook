@@ -7,8 +7,8 @@ options:
     watchOS: "10.0"
 settings:
   base:
-    MARKETING_VERSION: "0.8.1"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "0.8.2"
+    CURRENT_PROJECT_VERSION: "10"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: KDH8H294B2
     CODE_SIGN_STYLE: Automatic
@@ -36,6 +36,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [com.abhikamboji.daybook.nasupload]
         NSCalendarsFullAccessUsageDescription: Daybook adds your calendar events to your day log, so your diary knows what each conversation was part of.
         NSHealthShareUsageDescription: Daybook adds your workouts to your day log.
+        # Daybook never writes to Health, but Apple rejects a HealthKit app without this key.
+        NSHealthUpdateUsageDescription: Daybook doesn't write anything to Health. It only reads your workouts for your day log.
         NSPhotoLibraryUsageDescription: Daybook notes when you took photos (just the times, never the photos) for your day log.
         NSLocationWhenInUseUsageDescription: Daybook notes the places you spend time at, for context in your day log.
         NSLocationAlwaysAndWhenInUseUsageDescription: Daybook notes the places you spend time at, even when the app is closed, for context in your day log. Only your PC can read them.

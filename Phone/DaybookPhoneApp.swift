@@ -212,6 +212,15 @@ struct NASSettingsView: View {
     @EnvironmentObject private var nas: NASUploader
     @EnvironmentObject private var inbox: PhoneInbox
     @State private var password = ""
+    @State private var savedNote: String?
+
+    /// Saves the password to this iPhone's keychain and says so.
+    private func savePassword() {
+        guard !password.isEmpty else { return }
+        nas.setPassword(password)
+        password = ""
+        savedNote = "Password saved on this iPhone."
+    }
 
     var body: some View {
         Form {
@@ -223,7 +232,12 @@ struct NASSettingsView: View {
                 TextField("NAS user name", text: $nas.settings.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField("NAS password", text: $password)
+                SecureField(nas.hasPassword ? "Password saved (type to change)" : "NAS password", text: $password)
+                    .submitLabel(.done)
+                    .onSubmit(savePassword)
+                Button("Save") { savePassword() }
+                    .disabled(password.isEmpty)
+                if let savedNote { Text(savedNote).font(.footnote).foregroundStyle(.green) }
             } header: {
                 Text("WebDAV folder on the NAS")
             } footer: {
@@ -231,10 +245,13 @@ struct NASSettingsView: View {
             }
             Section {
                 Button("Connect and get the PC's key") {
-                    if !password.isEmpty { nas.setPassword(password); password = "" }
+                    if !password.isEmpty { savePassword() }
                     Task { await nas.connect() }
                 }
-                .disabled(nas.busy || nas.settings.baseURL.isEmpty)
+                .disabled(nas.busy || nas.settings.baseURL.isEmpty || !nas.hasPassword && password.isEmpty)
+                if nas.settings.baseURL.isEmpty {
+                    Text("Enter the NAS address above first.").font(.footnote).foregroundStyle(.secondary)
+                }
                 if let fp = nas.pendingFingerprint {
                     LabeledContent("Code from the NAS", value: fp)
                     Button("The codes match") { nas.confirmKey() }

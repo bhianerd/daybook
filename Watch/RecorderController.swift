@@ -354,6 +354,9 @@ final class RecorderController: ObservableObject {
     func becameActive() {
         log.add(LogEvent(kind: .phase, detail: "active"))
         readBattery()
+        // On the charger with the app open: send the log and audio now. (The five-minute
+        // check only runs while recording, so after the battery test nothing else would.)
+        if onCharger { WatchSync.shared.sendAll(reason: "opened on charger") }
         publishWidgetStatus()  // clears a "recording" left behind if the app was closed
         if status == .interrupted {
             start(reason: "auto on open")
@@ -587,10 +590,10 @@ final class RecorderController: ObservableObject {
             WKInterfaceDevice.current().play(.success)
             let content = UNMutableNotificationContent()
             content.title = "Battery test finished"
-            content.body = "Put the watch on its charger with the iPhone nearby, and the results go to your iPhone."
+            content.body = "Put the watch on its charger near your iPhone and open Daybook: the results go to your iPhone."
             content.sound = .default
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "autotest", content: content, trigger: nil))
-            show("Battery test finished. Charge the watch to send the results to your iPhone.")
+            show("Battery test finished. Put the watch on its charger and open Daybook to send the results to your iPhone.")
         }
     }
 

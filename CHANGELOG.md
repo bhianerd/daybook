@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2 (build 10)
+
+What to Test: Battery test results now reach the iPhone. Put the watch on its charger near your iPhone and open Daybook on the watch: the results go over by themselves, or tap Send results to iPhone on the Battery test screen. On the iPhone's NAS screen, type the password and tap Save: it says "Password saved". Connect now says "Waiting for your PC's key" if the NAS sign-in works but your PC hasn't shared its key yet. This build also has calendar, workouts and photo times from builds 8 and 9, which Apple turned back over a missing Health note.
+
 ## 0.8.1 (build 9)
 
 What to Test: Fixes from code review. After the battery test, normal recording goes back to your usual setting (stopping during the first two steps could leave it saving nothing). Settings are locked while the test runs. Confirmations no longer look like warnings. On the iPhone, connecting to the NAS now shows the PC's code and waits for you to tap The codes match before anything uploads, and changing the NAS address asks you to connect again. Uploads stop if you unplug the iPhone. Kept conversations stay protected on the watch until their audio has reached the iPhone.

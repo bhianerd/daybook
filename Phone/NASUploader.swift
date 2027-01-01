@@ -80,6 +80,8 @@ final class NASUploader: ObservableObject {
         SecItemAdd(add as CFDictionary, nil)
     }
 
+    var hasPassword: Bool { password() != nil }
+
     private func password() -> String? {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                 kSecAttrService as String: "daybook.nas", kSecAttrAccount as String: "webdav",
@@ -98,6 +100,11 @@ final class NASUploader: ObservableObject {
         defer { busy = false }
         do {
             let (data, resp) = try await request("GET", path: "daybook-public-key.txt")
+            if resp.statusCode == 404 {
+                // Sign-in worked; the PC just hasn't put its key there yet.
+                status = "Signed in to the NAS. Waiting for your PC's key: run `daybook keys` on your PC, then tap Connect again."
+                return
+            }
             guard resp.statusCode == 200 else { throw NASError.http(resp.statusCode, "fetching the PC's key") }
             let parts = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
             guard parts.count == 3, parts[0] == "daybook-x25519", let pk = Data(base64Encoded: parts[1]), pk.count == 32,
