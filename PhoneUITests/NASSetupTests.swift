@@ -114,7 +114,7 @@ final class NASSetupTests: XCTestCase {
             status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             done.fulfill()
         }.resume()
-        wait(for: [done], timeout: 10)
+        wait(for: [done], timeout: 90)  // a slow runner once took 61 s for the first request
         XCTAssertTrue([200, 201].contains(status), "the stand-in NAS answered \(status)")
     }
 
