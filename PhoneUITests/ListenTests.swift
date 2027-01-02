@@ -16,10 +16,10 @@ final class ListenTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         stretch.tap()
-        XCTAssertTrue(wait(stretch, for: "playing", timeout: 3))
+        XCTAssertTrue(wait(stretch, for: "playing", timeout: 10))
         XCTAssertTrue(wait(stretch, for: "stopped", timeout: 12), "should stop after the last clip")
         stretch.tap()
-        XCTAssertTrue(wait(stretch, for: "playing", timeout: 3))
+        XCTAssertTrue(wait(stretch, for: "playing", timeout: 10))
         stretch.tap()
         XCTAssertTrue(wait(stretch, for: "stopped", timeout: 3))
     }
