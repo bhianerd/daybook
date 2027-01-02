@@ -8,8 +8,8 @@ struct HomeView: View {
     @EnvironmentObject private var nas: NASUploader
     @StateObject private var player = ClipPlayer()
     @StateObject private var library = NASLibrary.shared
+    @StateObject private var converter = LockedConverter.shared
     @AppStorage(Onboarding.doneKey) private var onboardingDone = false
-    @AppStorage("key.backupChecked") private var backupChecked = false
     @State private var stretches: [Stretch] = []
     @State private var sources: [String: Source] = [:]
     @State private var preparing: String?
@@ -28,7 +28,14 @@ struct HomeView: View {
         NavigationStack {
             List {
                 statusSection
-                keyWarningSection
+                if converter.running && converter.total >= 5 {
+                    Section {
+                        ProgressView(value: Double(converter.done), total: Double(converter.total)) {
+                            Text("Turning older recordings on your NAS into normal audio files: \(converter.done) of \(converter.total)")
+                                .font(.footnote)
+                        }
+                    }
+                }
                 if stretches.isEmpty {
                     Section {
                         Text(library.loading ? "Loading your recordings from the NAS…"
@@ -100,23 +107,6 @@ struct HomeView: View {
         }
     }
 
-    @ViewBuilder private var keyWarningSection: some View {
-        if let warning = HomeStatus.keyWarning(keyReady: nas.state.keyReady, synced: nas.state.keySynced,
-                                               pcPaired: nas.pcPaired, acknowledged: backupChecked) {
-            Section {
-                Label(warning, systemImage: "key.fill").foregroundStyle(.orange)
-                    .accessibilityIdentifier("keyWarning")
-                if nas.state.keySynced {
-                    Button("iCloud Keychain is on") { backupChecked = true }
-                        .accessibilityIdentifier("keyBackupChecked")
-                }
-                Button("Pair my PC") { showNAS = true }
-            } footer: {
-                Text("iCloud Keychain is in Settings > your name > iCloud > Passwords and Keychain. Daybook can't see that setting itself.")
-            }
-        }
-    }
-
     private func stretchRow(_ s: Stretch) -> some View {
         let playing = player.playing.map { name in s.clips.contains { $0.name == name } } ?? false
         let waiting = s.clips.contains { if case .waiting = sources[$0.name] { return true } else { return false } }
@@ -170,26 +160,30 @@ struct HomeView: View {
         }
     }
 
-    /// Everything playable: waiting on the iPhone, kept after upload, and on the NAS.
+    /// Everything playable: waiting on the iPhone, kept after upload, and on the NAS. The
+    /// same recording in two places (by its start second) shows once, the nearest copy first.
     private func load() {
         inbox.refresh()
         var src: [String: Source] = [:]
-        var clips: [String: Stretch.Clip] = [:]
+        var clips: [Int: Stretch.Clip] = [:]
         func addLocal(_ dir: URL, _ source: Source) {
-            for n in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where src[n] == nil {
+            for n in ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).sorted() {
                 guard let parsed = ChunkName.parse(n) else { continue }
+                let k = Int(parsed.start.timeIntervalSince1970)
+                guard clips[k] == nil else { continue }
                 let url = dir.appendingPathComponent(n)
                 let seconds = (try? AVAudioFile(forReading: url)).map { Double($0.length) / $0.fileFormat.sampleRate } ?? 0
                 src[n] = source
-                clips[n] = Stretch.Clip(name: n, start: parsed.start, seconds: seconds)
+                clips[k] = Stretch.Clip(name: n, start: parsed.start, seconds: seconds)
             }
         }
         addLocal(inbox.audioDir, .waiting)
         addLocal(PhoneInbox.uploadedDir, .kept)
-        for r in library.clips where src[r.name] == nil {
-            guard let parsed = ChunkName.parse(r.name) else { continue }
+        for r in library.clips {
+            let k = Int(r.start.timeIntervalSince1970)
+            guard clips[k] == nil else { continue }
             src[r.name] = .nas(r)
-            clips[r.name] = Stretch.Clip(name: r.name, start: parsed.start, seconds: r.seconds)
+            clips[k] = Stretch.Clip(name: r.name, start: r.start, seconds: r.seconds)
         }
         sources = src
         stretches = Stretch.group(Array(clips.values))

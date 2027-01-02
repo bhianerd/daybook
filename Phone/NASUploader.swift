@@ -1,17 +1,15 @@
 import BackgroundTasks
-import CryptoKit
 import Foundation
 import Security
 import UIKit
 
 /// Moves recordings from this iPhone straight to the NAS, while it's charging.
 ///
-/// Each file is sealed to the iPhone's own recording key before it leaves the phone
-/// (X25519 + HKDF-SHA256 + AES-256-GCM, the ".dbk2" format the PC pipeline opens), so
-/// the NAS and the network only ever hold ciphertext. The NAS needs nothing from the PC:
-/// the PC gets the key later, once, with a pairing code (RecordingKey).
+/// Recordings go up as plain audio files in day folders with readable names
+/// (NASName, e.g. 2027-01-01/14-05-32_UTC-0600.m4a), behind the NAS account's password,
+/// so they play on any device that can open the folder. The NAS needs nothing from the PC.
 /// Upload is WebDAV (Synology's WebDAV Server), normally over Tailscale. A local copy
-/// is deleted only after the NAS reports the uploaded file at its full size.
+/// is moved out of the waiting folder only after the NAS reports the file at its full size.
 @MainActor
 final class NASUploader: ObservableObject {
     static let shared = NASUploader()
@@ -30,16 +28,8 @@ final class NASUploader: ObservableObject {
             refreshState()
         }
     }
-    /// The recording key's code, for checking the PC got the same key when paired.
-    @Published private(set) var fingerprint: String?
-    @Published private(set) var keyError: String?
-    /// Whether the PC took its copy of the key (the pairing file was written, then deleted by
-    /// `daybook pair`): a second copy that survives losing the iPhone.
-    @Published private(set) var pcPaired = UserDefaults.standard.bool(forKey: "nas.pcPaired")
-    /// Shown once after "Pair your PC": the one-time code to type on the PC.
-    @Published private(set) var pairingCode: String?
-    /// What the last upload or pairing did; empty until one has run.
-    @Published private(set) var status = ""
+    /// What the last upload did; empty until one has run.
+    @Published var status = ""
     /// Bumped whenever the address, user name or password changes, so an answer that
     /// comes back for the old ones isn't shown as the result for the new ones.
     private var credentialRevision = 0
@@ -69,16 +59,7 @@ final class NASUploader: ObservableObject {
         s.hasUser = !settings.username.trimmingCharacters(in: .whitespaces).isEmpty
         s.hasPassword = hasPassword
         s.signIn = signIn
-        s.keyReady = publicKey != nil
-        s.keyError = keyError
-        s.keySynced = publicKey != nil && RecordingKey.isSynchronizable()
         state = s
-    }
-
-    /// The recording key's public half: all an upload needs (the private half stays in the keychain).
-    private var publicKey: Data? {
-        get { UserDefaults.standard.data(forKey: "nas.recordingPublicKey") }
-        set { UserDefaults.standard.set(newValue, forKey: "nas.recordingPublicKey") }
     }
 
     private init() {
@@ -97,14 +78,14 @@ final class NASUploader: ObservableObject {
         } else {
             settings = Settings()
         }
-        // Builds before 0.10.1 waited for a key from the PC. Nothing was ever locked to one
-        // on this iPhone unless it was confirmed, and the iPhone's own key replaces it.
-        UserDefaults.standard.removeObject(forKey: "nas.publicKey")
-        UserDefaults.standard.removeObject(forKey: "nas.keyURL")
-        if let pk = publicKey { fingerprint = Self.fingerprint(of: pk) }
+        // Left over from the builds that locked recordings (the key itself stays until
+        // LockedConverter has turned every locked file on the NAS into a plain one).
+        for k in ["nas.publicKey", "nas.keyURL", "nas.recordingPublicKey", "nas.pcPaired",
+                  "nas.pairingPending", "key.backupChecked"] {
+            UserDefaults.standard.removeObject(forKey: k)
+        }
         lastUpload = UserDefaults.standard.object(forKey: "nas.lastUpload") as? Date
         sentCount = UserDefaults.standard.integer(forKey: "nas.sentCount")  // after the test reset above
-        pcPaired = UserDefaults.standard.bool(forKey: "nas.pcPaired")
         UIDevice.current.isBatteryMonitoringEnabled = true
         refreshState()
     }
@@ -115,29 +96,9 @@ final class NASUploader: ObservableObject {
 
     private var trimmedURL: String { settings.baseURL.trimmingCharacters(in: .whitespaces) }
 
-    /// Address, user name, password and the recording key saved: uploads can run.
+    /// Address, user name and password saved: uploads can run.
     var isSetUp: Bool {
-        publicKey != nil && !trimmedURL.isEmpty && hasPassword
-            && !settings.username.trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    /// Makes (or finds) the recording key and keeps its public half for uploads. Called
-    /// before anything is sealed; a failure blocks uploads and shows on screen.
-    @discardableResult
-    func ensureKey() -> Bool {
-        do {
-            let key = try RecordingKey.loadOrCreate()
-            let pub = key.publicKey.rawRepresentation
-            if publicKey != pub { publicKey = pub }
-            fingerprint = Self.fingerprint(of: pub)
-            keyError = nil
-            refreshState()
-            return true
-        } catch {
-            keyError = error.localizedDescription
-            refreshState()
-            return false
-        }
+        !trimmedURL.isEmpty && hasPassword && !settings.username.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     var onCharger: Bool { [.charging, .full].contains(UIDevice.current.batteryState) }
@@ -165,7 +126,6 @@ final class NASUploader: ObservableObject {
     /// result stays on the main screen until the next check.
     func checkSignIn() async {
         guard !trimmedURL.isEmpty, hasPassword else { refreshState(); return }
-        ensureKey()
         let revision = credentialRevision
         func record(_ result: NASStatus.SignIn) {
             guard revision == credentialRevision else { return }  // the settings changed meanwhile
@@ -179,7 +139,6 @@ final class NASUploader: ObservableObject {
                 return
             }
             record(.ok)
-            await checkPairing()
         } catch NASError.auth {
             record(.failed(NASStatus.reason(httpStatus: 401)))
         } catch NASError.badURL {
@@ -202,67 +161,26 @@ final class NASUploader: ObservableObject {
         return String(decoding: d, as: UTF8.self)
     }
 
-    // MARK: pairing the PC
-
-    /// Writes the recording key to the NAS locked with a new one-time code, and shows the
-    /// code. On the PC, `daybook pair CODE` reads it, keeps the key and deletes the file.
-    func pairPC() async {
-        guard let key = RecordingKey.existing() else { status = "The recording key isn't set up yet."; return }
-        busy = true
-        defer { busy = false }
-        let code = RecordingKey.newPairingCode()
-        pairingCode = nil  // an older code stops matching once the file is replaced
-        do {
-            let file = try RecordingKey.pairingFile(key: key, code: code)
-            try await put(file, path: RecordingKey.pairingFileName, try destination())
-            pairingCode = code
-            UserDefaults.standard.set(true, forKey: "nas.pairingPending")
-            status = "On your PC, run: daybook pair \(code)"
-        } catch {
-            status = "Couldn't write the pairing file: \(error.localizedDescription)"
-        }
-    }
-
-    nonisolated static func fingerprint(of key: Data) -> String {
-        let hex = SHA256.hash(data: key).map { String(format: "%02X", $0) }.joined().prefix(12)
-        return stride(from: 0, to: 12, by: 4).map { i in
-            String(hex[hex.index(hex.startIndex, offsetBy: i)..<hex.index(hex.startIndex, offsetBy: i + 4)])
-        }.joined(separator: "-")
-    }
-
-    // MARK: sealing (matches daybook/vault.py seal_bytes / open_sealed)
-
-    static func seal(_ data: Data, name: String, to recipient: Data) throws -> Data {
-        let pub = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: recipient)
-        let eph = Curve25519.KeyAgreement.PrivateKey()
-        let ephPub = eph.publicKey.rawRepresentation
-        let shared = try eph.sharedSecretFromKeyAgreement(with: pub)
-        let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: ephPub + recipient,
-                                                 sharedInfo: Data("daybook-audio-v1|\(name)".utf8),
-                                                 outputByteCount: 32)
-        let box = try AES.GCM.seal(data, using: key, nonce: AES.GCM.Nonce(), authenticating: Data(name.utf8))
-        return Data("DBK2".utf8) + ephPub + box.nonce.withUnsafeBytes { Data($0) } + box.ciphertext + box.tag
-    }
-
     // MARK: upload
 
     /// Where one upload run goes, fixed when it starts so edits apply only to the next run.
-    struct Destination { var base: URL; var auth: String; var recipient: Data }
+    struct Destination { var base: URL; var auth: String }
 
-    private func destination(recipient: Data = Data()) throws -> Destination {
+    func destination() throws -> Destination {
         guard var base = URL(string: trimmedURL) else { throw NASError.badURL }
         if !base.path.hasSuffix("/") { base.appendPathComponent("") }
         let cred = Data("\(settings.username):\(password() ?? "")".utf8).base64EncodedString()
-        return Destination(base: base, auth: "Basic \(cred)", recipient: recipient)
+        return Destination(base: base, auth: "Basic \(cred)")
     }
 
-    /// Uploads every recording and keep mark waiting in `folder`, then deletes the local
-    /// copies the NAS confirmed. Returns how many recordings went up.
+    /// Uploads every recording, day context file, place and keep mark waiting in `folder`,
+    /// then moves or deletes the local copies the NAS confirmed. Afterwards it turns any
+    /// recordings an older build locked into plain files (LockedConverter). Returns how
+    /// many recordings went up.
     @discardableResult
     func uploadAll(from folder: URL, manual: Bool = false) async -> Int {
         // Not set up yet: leave the screen as it is (the sign-in result stays on show).
-        guard isSetUp, ensureKey(), let recipient = publicKey,
-              let dest = try? destination(recipient: recipient) else { return 0 }
+        guard isSetUp, let dest = try? destination() else { return 0 }
         guard manual || onCharger else { status = "Waiting for the charger"; return 0 }
         guard !busy else { return 0 }
         busy = true
@@ -280,10 +198,9 @@ final class NASUploader: ObservableObject {
             let local = folder.appendingPathComponent(name)
             do {
                 if let chunk = ChunkName.parse(name) {
-                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
-                    let day = dayFormat.string(from: chunk.start)
-                    try await makeFolder(day, dest)
-                    try await put(sealed, path: "\(day)/\(name).dbk2", dest)
+                    let target = NASName.path(start: chunk.start)
+                    try await makeFolder(target.day, dest)
+                    try await put(try Data(contentsOf: local), path: target.full, dest)
                     reachedNAS = true
                     // Kept on the iPhone for a week in Uploaded/ (so it can still be played
                     // right away), then deleted; the NAS copy is the one that counts.
@@ -292,17 +209,15 @@ final class NASUploader: ObservableObject {
                     sentCount += 1
                     UserDefaults.standard.set(sentCount, forKey: "nas.sentCount")
                 } else if name.range(of: DayContext.pattern, options: .regularExpression) != nil {
-                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
                     try await makeFolder("context", dest)
-                    try await put(sealed, path: "context/\(name).dbk2", dest)
+                    try await put(try Data(contentsOf: local), path: "context/\(name)", dest)
                     reachedNAS = true
                     try fm.removeItem(at: local)
                 } else if let arrived = PlaceFile.arrival(name) {
-                    let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
                     let day = dayFormat.string(from: arrived)
                     try await makeFolder("places", dest)
                     try await makeFolder("places/\(day)", dest)
-                    try await put(sealed, path: "places/\(day)/\(name).dbk2", dest)
+                    try await put(try Data(contentsOf: local), path: "places/\(day)/\(name)", dest)
                     reachedNAS = true
                     try fm.removeItem(at: local)
                 } else if name.range(of: #"^keep-\d{8}T\d{6}Z\.json$"#, options: .regularExpression) != nil {
@@ -323,19 +238,10 @@ final class NASUploader: ObservableObject {
             lastUpload = Date()
             UserDefaults.standard.set(lastUpload, forKey: "nas.lastUpload")
             status = sent > 0 ? "Sent \(sent) recording(s) to the NAS" : "Nothing waiting"
+            busy = false
+            await LockedConverter.shared.run(dest)
         }
         return sent
-    }
-
-    /// After Pair your PC: once the PC has deleted the pairing file, it has the key.
-    func checkPairing() async {
-        guard UserDefaults.standard.bool(forKey: "nas.pairingPending"),
-              let (_, resp) = try? await request("HEAD", path: RecordingKey.pairingFileName) else { return }
-        if resp.statusCode == 404 {
-            pcPaired = true
-            UserDefaults.standard.set(true, forKey: "nas.pcPaired")
-            UserDefaults.standard.removeObject(forKey: "nas.pairingPending")
-        }
     }
 
     // MARK: reading back (for NASLibrary)
@@ -354,13 +260,13 @@ final class NASUploader: ObservableObject {
         return data
     }
 
-    private func makeFolder(_ path: String, _ dest: Destination) async throws {
+    func makeFolder(_ path: String, _ dest: Destination) async throws {
         let (_, resp) = try await request("MKCOL", path: path, dest: dest)
         // 201 made it, 405 it's already there.
         guard [201, 405].contains(resp.statusCode) else { throw NASError.http(resp.statusCode, "making \(path)") }
     }
 
-    private func put(_ data: Data, path: String, _ dest: Destination) async throws {
+    func put(_ data: Data, path: String, _ dest: Destination) async throws {
         let (_, resp) = try await request("PUT", path: path, body: data, dest: dest)
         guard [200, 201, 204].contains(resp.statusCode) else { throw NASError.http(resp.statusCode, "uploading") }
         // Only trust the upload once the NAS reports the whole file.
@@ -369,7 +275,13 @@ final class NASUploader: ObservableObject {
         guard head.statusCode == 200, size == data.count else { throw NASError.incomplete }
     }
 
-    private func request(_ method: String, path: String, body: Data? = nil, headers: [String: String] = [:],
+    /// Removes a file; already gone counts as done.
+    func delete(_ path: String, _ dest: Destination) async throws {
+        let (_, resp) = try await request("DELETE", path: path, dest: dest)
+        guard [200, 204, 404].contains(resp.statusCode) else { throw NASError.http(resp.statusCode, "removing \(path)") }
+    }
+
+    func request(_ method: String, path: String, body: Data? = nil, headers: [String: String] = [:],
                          dest: Destination? = nil) async throws -> (Data, HTTPURLResponse) {
         let d = try dest ?? destination()
         // An empty path is the daybook folder itself (URL(string: "") is nil).
@@ -404,7 +316,7 @@ final class NASUploader: ObservableObject {
             guard let task = task as? BGProcessingTask else { return }
             let work = Task { @MainActor in
                 await DayContext.shared.write(to: folder)
-                await NASUploader.shared.uploadAll(from: folder)
+                await NASUploader.shared.uploadAll(from: folder)  // then converts older locked files
                 task.setTaskCompleted(success: true)
                 NASUploader.scheduleBackgroundTask()
             }

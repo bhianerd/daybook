@@ -35,7 +35,7 @@ struct SettingsScreen: View {
             } header: {
                 Text("Day log")
             } footer: {
-                Text("Adds where you were, your events and workouts, and when you took photos (never the photos) to your diary. Locked with the audio's key.")
+                Text("Adds where you were, your events and workouts, and when you took photos (never the photos) to your diary.")
             }
             Section {
                 Button("Delete all recordings on this iPhone", role: .destructive) { confirmDelete = true }

@@ -103,7 +103,7 @@ private struct WelcomeStep: View {
 
     var body: some View {
         StepPage(symbol: "applewatch.radiowaves.left.and.right", title: "Your day, remembered") {
-            Text("Your Apple Watch records your conversations while you wear it. The recordings are locked so only you can open them, and saved to your NAS. Later, your PC turns them into notes under your journal.")
+            Text("Your Apple Watch records your conversations while you wear it. The recordings are saved to your NAS, in a folder for each day. Later, your PC turns them into notes under your journal.")
             Label("Tell people you're recording. In California, everyone in a private conversation has to agree.",
                   systemImage: "person.2.wave.2")
                 .font(.callout).foregroundStyle(.secondary)

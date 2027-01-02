@@ -26,9 +26,9 @@ final class OnboardingTests: XCTestCase {
         XCTAssertTrue(waitFor(title, equals: "Connect your NAS"))
         shot(app, "onboarding 3 nas")
         let address = app.textFields["nasAddress"]
-        address.tap(); address.typeText("http://127.0.0.1:8089/daybook")
+        address.replaceText("http://127.0.0.1:8089/daybook")
         let user = app.textFields["nasUser"]
-        user.tap(); user.typeText("tester")
+        user.replaceText("tester")
         let password = app.secureTextFields["nasPassword"]
         password.tap(); password.typeText("wrong-pass")
         app.buttons["nasTest"].tap()

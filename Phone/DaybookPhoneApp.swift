@@ -8,6 +8,7 @@ struct DaybookPhoneApp: App {
     @StateObject private var places = PlaceLogger.shared
     @StateObject private var context = DayContext.shared
     @Environment(\.scenePhase) private var phase
+    @MainActor private static var seeded = false
 
     init() {
         // UI tests: -DaybookSkipOnboarding YES goes straight home; -DaybookResetOnboarding YES
@@ -19,6 +20,11 @@ struct DaybookPhoneApp: App {
         if d.bool(forKey: "DaybookFreshInstall") { d.removeObject(forKey: "context.asked") }
         if d.bool(forKey: "DaybookNoKeptCopies") {  // the NAS test: play from the NAS, not the kept copies
             for dir in [PhoneInbox.uploadedDir, NASLibrary.cacheDir] { try? FileManager.default.removeItem(at: dir) }
+        }
+        // The update test: sign in to the stand-in NAS without typing (-DaybookTestNAS URL).
+        if let url = d.string(forKey: "DaybookTestNAS") {
+            NASUploader.shared.settings = .init(baseURL: url, username: "tester")
+            NASUploader.shared.setPassword("right-pass")
         }
         // Has to be registered before launch finishes.
         NASUploader.registerBackgroundTask(folder: PhoneInbox.shared.audioDir)
@@ -39,6 +45,13 @@ struct DaybookPhoneApp: App {
                     && UserDefaults.standard.bool(forKey: Onboarding.doneKey)
                 if prompts { places.askIfNeeded() }
                 Task {
+                    if UserDefaults.standard.bool(forKey: "DaybookSeedLocked") && !Self.seeded {
+                        // The update test: what build 15 left on the NAS, locked.
+                        Self.seeded = true
+                        try? await LockedConverter.shared.seedLockedForTest(from: inbox.audioDir)
+                        inbox.refresh()
+                        await NASLibrary.shared.refresh()
+                    }
                     if prompts { await context.askAllOnce() }
                     await context.write(to: inbox.audioDir)
                     // Not set up yet: check the sign-in again so the screen shows where it stands.
@@ -288,7 +301,7 @@ struct NASSettingsView: View {
             } header: {
                 Text("WebDAV folder on the NAS")
             } footer: {
-                Text("Recordings are locked with this iPhone's own key before they leave it, so the NAS only stores scrambled files. Your PC isn't needed for this.")
+                Text("Recordings go to the NAS as normal audio files in a folder for each day, so you can play them from any device that opens the daybook folder. Your PC isn't needed for this.")
             }
             Section {
                 Button("Send to the NAS now") {
@@ -298,32 +311,6 @@ struct NASSettingsView: View {
                 .accessibilityIdentifier("sendToNAS")
             } footer: {
                 if !nas.status.isEmpty { Text(nas.status).accessibilityIdentifier("nasUploadNote") }
-            }
-            Section {
-                if let fp = nas.fingerprint {
-                    LabeledContent("Key code", value: fp)
-                }
-                Text(nas.state.keySynced
-                     ? "Saved in your iCloud Keychain, so it reaches a new iPhone if iCloud Keychain is on (Settings > your name > iCloud > Passwords and Keychain). If it's off, the key is only on this iPhone until you pair your PC."
-                     : "Saved on this iPhone only. Pair your PC to keep a second copy.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } header: {
-                Text("Recording key")
-            }
-            Section {
-                Button("Pair your PC") { Task { await nas.pairPC() } }
-                    .disabled(nas.busy || !nas.isSetUp)
-                    .accessibilityIdentifier("pairPC")
-                if let code = nas.pairingCode {
-                    LabeledContent("Pairing code", value: code)
-                        .accessibilityIdentifier("pairingCode")
-                    Text("On your PC, run daybook pair followed by this code. The PC then shows the same key code as above. The code works once.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Your PC (for transcripts, later)")
-            } footer: {
-                Text("Only needed when you set up transcripts. Pairing puts a locked copy of the key on the NAS for your PC, which deletes it once paired.")
             }
         }
         .navigationTitle("NAS")
