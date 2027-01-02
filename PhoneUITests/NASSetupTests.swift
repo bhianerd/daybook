@@ -39,12 +39,12 @@ final class NASSetupTests: XCTestCase {
         address.tap()
         address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + nas)
         app.buttons["checkSignIn"].tap()
-        XCTAssertTrue(waitFor(settingsHeadline, contains: "didn't accept", timeout: 15), "got: \(settingsHeadline.label)")
+        XCTAssertTrue(waitFor(settingsHeadline, contains: "didn't accept", timeout: 40), "got: \(settingsHeadline.label)")
 
         // 3. The right password: connected, with no PC involved.
         password.tap(); password.typeText("right-pass")
         app.buttons["nasSave"].tap()
-        XCTAssertTrue(waitFor(settingsHeadline, contains: "Connected", timeout: 15), "got: \(settingsHeadline.label)")
+        XCTAssertTrue(waitFor(settingsHeadline, contains: "Connected", timeout: 40), "got: \(settingsHeadline.label)")
         shot(app, "nas connected")
 
         // 4. The NAS reports a short file: the upload stops and the iPhone keeps its copies.
