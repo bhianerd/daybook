@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.0 (build 16)
+
+What to Test: Recordings now go to your NAS as normal audio files, in a folder for each day with the time in the name (for example 2027-01-01/14-05-32_UTC-0600.m4a), so you can play them from any device that opens the daybook folder. There's no recording key any more: no key warning and no Pair your PC. Recordings an earlier build locked are turned into normal files by the iPhone by itself the next time it uploads (on the charger, or Send to the NAS now in Settings > NAS); each one is checked on the NAS before the locked copy is removed. Also fixed: a wrong password could show as Connected after Send to the NAS now with nothing waiting.
+
 ## 0.12.0 (build 15)
 
 What to Test: The iPhone's home screen now shows your recordings on the NAS too, by day, and plays them (it fetches and unlocks each one with the iPhone's key). After a recording goes to the NAS, the iPhone keeps its copy for 7 days so it plays right away; Settings shows how much space that takes. If your recording key might not survive losing the iPhone, the home screen says so: tap "iCloud Keychain is on" once you've checked, or pair your PC for a second copy. Short clips show one time instead of "8:00 AM to 8:00 AM". The NAS line in setup is no longer cut off, and the watch's Start/Stop button is smaller so the line under it fits.

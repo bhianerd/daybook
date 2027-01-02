@@ -97,3 +97,9 @@ An automatic upload used to delete the iPhone's copy, so a recording vanished fr
 
 Key backup: the app can tell whether its key is an iCloud Keychain item and whether the PC has taken its copy (the pairing file it wrote is gone), but not whether iCloud Keychain is turned on. So the home screen warns until the PC is paired, or until he confirms iCloud Keychain is on; a key that isn't an iCloud Keychain item keeps the warning until the PC is paired.
 
+## Plain audio on the NAS, no recording key (0.13.0)
+
+Abs said he doesn't care much about security and asked whether the key stuff is needed. It isn't: the daybook folder is behind his NAS account and its password (kept in the iPhone's keychain), and the key brought a real risk (lose the iPhone's key, lose every recording) plus a pairing step for the PC. Recordings now go up as plain m4a files named `yyyy-MM-dd/HH-mm-ss_UTC±hhmm.m4a` (NASName): the local day and time read naturally, and the offset keeps the start exact for the PC pipeline, the 30-day delete and keep marks wherever the phone was. Day context and places go up as plain JSON under context/ and places/<day>/.
+
+Locked files from builds 13 to 15 are converted by the iPhone (LockedConverter), one at a time after each successful upload run: fetch, open with the key, upload the plain copy, check the NAS reports every byte, then delete the locked file. A run cut off partway leaves every recording readable and resumes next time; a locked file that won't open is left alone. The key is deleted only after a full pass finds nothing locked and nothing unreadable. Nothing else was opened up: no audio or personal detail goes in the repo, and the NAS password stays in the keychain.
+
