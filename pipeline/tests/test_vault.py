@@ -3,6 +3,7 @@
 import os
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -275,3 +276,76 @@ def test_pairing_with_the_iphone_key(tmp_path):
     sealed = seal_bytes(public_key_bytes(iphone_key), "daybook-20270101T100000Z-0001.m4a", b"audio")
     assert open_sealed(again.private_key, "daybook-20270101T100000Z-0001.m4a", sealed) == b"audio"
     assert again.private_key != old
+
+
+def _plain_recording(nas, start: datetime, payload: bytes = b"\x00\x00\x00\x18ftypM4A plain audio") -> Path:
+    """What iPhone build 16 uploads: a plain file named by local time and UTC offset."""
+    local = start.astimezone(timezone(timedelta(hours=-6)))
+    day = nas / f"{local:%Y-%m-%d}"
+    day.mkdir(parents=True, exist_ok=True)
+    p = day / f"{local:%H-%M-%S}_UTC-0600.m4a"
+    p.write_bytes(payload)
+    return p
+
+
+def test_plain_recordings_from_the_iphone_need_no_key(tmp_path):
+    from daybook.ingest import parse_nas_name
+
+    nas = tmp_path / "nas"
+    home = tmp_path / "home"
+    vault = Vault(home, root=nas)
+    t = datetime(2027, 1, 1, 20, 5, 32, tzinfo=timezone.utc)  # 2:05:32 PM at UTC-6
+    p = _plain_recording(nas, t)
+    assert p.relative_to(nas).as_posix() == "2027-01-01/14-05-32_UTC-0600.m4a"
+    assert parse_nas_name("2027-01-01", p.name) == t
+    (entry,) = vault.entries()
+    assert entry.start == t and entry.name == "daybook-20270101T200532Z-0000.m4a"
+    assert vault.day_entries("2027-01-01") == [entry]
+    assert vault.decrypt(entry) == p.read_bytes()
+    with vault.opened([entry]) as folder:
+        assert (folder / entry.name).read_bytes() == p.read_bytes()
+    assert not (home / "keys").exists(), "reading plain files must not make or need a key"
+
+
+def test_plain_files_expire_after_30_days_unless_kept(tmp_path):
+    import importlib.util
+    import pathlib
+
+    nas = tmp_path / "nas"
+    vault = Vault(tmp_path / "home", root=nas, keep_days=30)
+    old = _plain_recording(nas, NOW - timedelta(days=40))
+    kept_t = NOW - timedelta(days=45)
+    kept = _plain_recording(nas, kept_t)
+    new = _plain_recording(nas, NOW - timedelta(days=3))
+    (nas / "keeps").mkdir()
+    (nas / "keeps" / "keep-20261231T000000Z.json").write_text(json.dumps(
+        {"from": (kept_t - timedelta(minutes=15)).isoformat(), "to": (kept_t + timedelta(minutes=15)).isoformat()}))
+    ctx_old = nas / "context" / f"context-{NOW - timedelta(days=40):%Y-%m-%d}.json"
+    ctx_old.parent.mkdir()
+    ctx_old.write_text('{"calendar": [], "workouts": [], "photos": []}')
+    assert [e.path for e in vault.expired(NOW)] == [old]
+    assert vault.expired_places(NOW) == [ctx_old]
+    spec = importlib.util.spec_from_file_location(
+        "prune_nas", pathlib.Path(__file__).resolve().parents[2] / "nas" / "prune_nas.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert sorted(mod.expired(nas, 30, NOW)) == sorted([old, ctx_old])
+    assert kept.exists() and new.exists()
+
+
+def test_plain_places_and_context_read_without_a_key(tmp_path):
+    nas = tmp_path / "nas"
+    home = tmp_path / "home"
+    vault = Vault(home, root=nas)
+    arrived = datetime(2027, 1, 1, 15, 0, tzinfo=timezone.utc)
+    day = nas / "places" / "2027-01-01"
+    day.mkdir(parents=True)
+    (day / f"place-{arrived:%Y%m%dT%H%M%S}Z.json").write_text(json.dumps(
+        {"arrived": arrived.isoformat(), "left": None, "name": "Test Cafe", "address": "1 Example St", "lat": 0, "lon": 0}))
+    (nas / "context").mkdir()
+    (nas / "context" / "context-2027-01-01.json").write_text(json.dumps(
+        {"calendar": [{"title": "Lunch"}], "workouts": [], "photos": []}))
+    assert [v["name"] for v in vault.places("2027-01-01")] == ["Test Cafe"]
+    assert vault.context("2027-01-01")["calendar"] == [{"title": "Lunch"}]
+    assert vault.entries() == []
+    assert not (home / "keys").exists()

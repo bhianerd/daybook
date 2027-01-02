@@ -1,4 +1,11 @@
-"""Encrypted raw-audio vault on this PC, kept 30 days unless marked "keep".
+"""Raw-audio vault, kept 30 days unless marked "keep".
+
+Since iPhone build 16 the vault is normally the daybook folder on the NAS, holding plain
+audio the iPhone uploaded: ``2027-01-01/14-05-32_UTC-0600.m4a`` (a folder per local day,
+the local start time and its UTC offset), plain ``context/context-<day>.json`` and
+``places/<day>/place-<time>Z.json``. The NAS account's password is what protects them;
+nothing here needs a key or pairing for those files. The encrypted formats below are
+still read, for audio imported on the PC and for anything an older iPhone build locked.
 
 Layout under ``<DAYBOOK_HOME>/vault``::
 
@@ -41,7 +48,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
-from .ingest import AUDIO_EXTENSIONS, parse_watch_timestamp
+from .ingest import AUDIO_EXTENSIONS, parse_nas_name, parse_watch_timestamp
 from .store import write_json
 
 MAGIC = b"DBK1"
@@ -56,8 +63,8 @@ PUBLIC_KEY_FILE = "daybook-public-key.txt"
 PLACE_PREFIX = "place-"
 PLACES_DIR = "places"
 CONTEXT_DIR = "context"
-CONTEXT_NAME = re.compile(r"^context-(\d{4}-\d{2}-\d{2})\.json\.dbk2$")
-PLACE_NAME = re.compile(r"^place-(\d{8}T\d{6})Z\.json\.dbk2$")
+CONTEXT_NAME = re.compile(r"^context-(\d{4}-\d{2}-\d{2})\.json(\.dbk2)?$")
+PLACE_NAME = re.compile(r"^place-(\d{8}T\d{6})Z\.json(\.dbk2)?$")
 HKDF_INFO = b"daybook-audio-v1"
 
 
@@ -331,7 +338,10 @@ class Vault:
         return path, fp
 
     def decrypt(self, e: "VaultEntry") -> bytes:
+        """The audio of an entry: as it is for a plain file, opened for an encrypted one."""
         blob = e.path.read_bytes()
+        if e.path.suffix not in (SUFFIX, SEALED_SUFFIX):
+            return blob
         if blob.startswith(SEALED_MAGIC):
             return open_sealed(self.private_key, e.name, blob)
         return decrypt_bytes(self.key, e.name, blob)
@@ -410,9 +420,18 @@ class Vault:
     def entries(self) -> list[VaultEntry]:
         out = []
         index = self._index()
-        files = [p for p in self.root.rglob("*") if p.is_file() and p.suffix in (SUFFIX, SEALED_SUFFIX)
-                 and not p.name.startswith((PLACE_PREFIX, "context-"))]
-        for p in sorted(files):
+        for p in sorted(self.root.rglob("*")):
+            if not p.is_file() or p.name.startswith((PLACE_PREFIX, "context-")):
+                continue
+            plain_start = parse_nas_name(p.parent.name, p.name) if p.suffix in AUDIO_EXTENSIONS else None
+            if plain_start:
+                # A plain recording from the iPhone: known by the watch-style name from its
+                # exact start, so everything after (transcripts, "daybook keep") sees one name.
+                utc = plain_start.astimezone(timezone.utc)
+                out.append(VaultEntry(p, f"daybook-{utc:%Y%m%dT%H%M%S}Z-0000{p.suffix}", utc, None))
+                continue
+            if p.suffix not in (SUFFIX, SEALED_SUFFIX):
+                continue
             name = p.name[: -len(p.suffix)]
             info = index.get(name, {})
             start = _parse(info["start"]) if "start" in info else (
@@ -472,7 +491,7 @@ class Vault:
         root = self.root / PLACES_DIR
         if not root.is_dir():
             return []
-        return sorted(p for p in root.rglob(PLACE_PREFIX + "*" + SEALED_SUFFIX) if p.is_file())
+        return sorted(p for p in root.rglob(PLACE_PREFIX + "*") if p.is_file() and PLACE_NAME.match(p.name))
 
     def places(self, day: str) -> list[dict]:
         """The visits the iPhone logged for ``day`` (its places/<day>/ folder), oldest first.
@@ -485,9 +504,11 @@ class Vault:
         for p in self._place_files():
             if p.parent.name != day:
                 continue
-            name = p.name[: -len(SEALED_SUFFIX)]
             try:
-                visit = json.loads(open_sealed(self.private_key, name, p.read_bytes()))
+                if p.suffix == SEALED_SUFFIX:
+                    visit = json.loads(open_sealed(self.private_key, p.name[: -len(SEALED_SUFFIX)], p.read_bytes()))
+                else:
+                    visit = json.loads(p.read_text(encoding="utf-8"))
                 _parse(visit["arrived"])
             except Exception:  # noqa: BLE001 - a bad file shouldn't sink the day
                 log.warning("skipping unreadable place file %s", p.name)
@@ -497,11 +518,15 @@ class Vault:
 
     def context(self, day: str) -> dict:
         """Calendar events, workouts and photo times the iPhone saved for ``day`` ({} if none)."""
-        p = self.root / CONTEXT_DIR / f"context-{day}.json{SEALED_SUFFIX}"
+        plain = self.root / CONTEXT_DIR / f"context-{day}.json"
+        p = plain if plain.is_file() else self.root / CONTEXT_DIR / f"context-{day}.json{SEALED_SUFFIX}"
         if not p.is_file():
             return {}
         try:
-            data = json.loads(open_sealed(self.private_key, p.name[: -len(SEALED_SUFFIX)], p.read_bytes()))
+            if p == plain:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            else:
+                data = json.loads(open_sealed(self.private_key, p.name[: -len(SEALED_SUFFIX)], p.read_bytes()))
         except Exception:  # noqa: BLE001
             log.warning("skipping unreadable context file %s", p.name)
             return {}
@@ -518,7 +543,7 @@ class Vault:
             if m and datetime.strptime(m.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc) <= cutoff:
                 out.append(p)
         ctx = self.root / CONTEXT_DIR
-        for p in sorted(ctx.glob("context-*" + SEALED_SUFFIX)) if ctx.is_dir() else []:
+        for p in sorted(ctx.glob("context-*")) if ctx.is_dir() else []:
             m = CONTEXT_NAME.match(p.name)
             if m and datetime.strptime(m.group(1), "%Y-%m-%d").replace(tzinfo=timezone.utc) + timedelta(days=1) <= cutoff:
                 out.append(p)

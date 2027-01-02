@@ -23,6 +23,10 @@ AUDIO_EXTENSIONS = {
     ".m4a", ".aac", ".caf", ".wav", ".mp3", ".flac", ".ogg", ".opus", ".mp4", ".mov", ".amr", ".3gp", ".webm",
 }
 WATCH_NAME = re.compile(r"^daybook-(\d{8}T\d{6})Z-(\d+)\.[A-Za-z0-9]+$")
+# How the iPhone names recordings on the NAS since build 16: a folder per local day and
+# the local start time with its UTC offset, e.g. 2027-01-01/14-05-32_UTC-0600.m4a.
+NAS_NAME = re.compile(r"^(\d{2})-(\d{2})-(\d{2})_UTC([+-])(\d{2})(\d{2})(?:_\d+)?\.m4a$")
+DAY_FOLDER = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 @dataclass
@@ -36,6 +40,17 @@ class AudioFile:
     @property
     def end(self) -> datetime:
         return self.start + timedelta(seconds=self.duration)
+
+
+def parse_nas_name(day: str, name: str) -> datetime | None:
+    """The exact start of a recording from its NAS day folder and file name, or None."""
+    m = NAS_NAME.match(name)
+    if not m or not DAY_FOLDER.match(day):
+        return None
+    h, mi, s, sign, oh, om = m.groups()
+    offset = timedelta(hours=int(oh), minutes=int(om)) * (-1 if sign == "-" else 1)
+    y, mo, d = (int(x) for x in day.split("-"))
+    return datetime(y, mo, d, int(h), int(mi), int(s), tzinfo=timezone(offset))
 
 
 def parse_watch_timestamp(name: str) -> datetime | None:

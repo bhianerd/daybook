@@ -2,8 +2,10 @@
 """Daybook's 30-day delete, run on the Synology NAS itself (DSM Task Scheduler, daily).
 
 Standard library only, and it needs no key: it decides from file names and keep marks,
-never from the audio. Deletes vault files (*.dbk, *.dbk2) recorded more than 30 days ago
-unless a keep mark covers them:
+never from the audio. Deletes recordings made more than 30 days ago unless a keep mark
+covers them: the plain files the iPhone uploads (2027-01-01/14-05-32_UTC-0600.m4a) and
+the older locked ones (*.dbk, *.dbk2). Day context and places go after the same 30 days.
+Keep marks:
 
     keep.json          windows and files kept from the PC (`daybook keep`)
     keeps/keep-*.json  "Keep this conversation" marks the iPhone uploaded
@@ -21,9 +23,21 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 NAME = re.compile(r"^daybook-(\d{8}T\d{6})Z-\d+\.[A-Za-z0-9]+\.dbk2?$")
+PLAIN = re.compile(r"^(\d{2})-(\d{2})-(\d{2})_UTC([+-])(\d{2})(\d{2})(?:_\d+)?\.m4a$")
+DAY = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 # Places the iPhone logged: deleted after the same number of days; keep marks don't apply.
-CONTEXT = re.compile(r"^context-(\d{4}-\d{2}-\d{2})\.json\.dbk2$")
-PLACE = re.compile(r"^place-(\d{8}T\d{6})Z\.json\.dbk2$")
+CONTEXT = re.compile(r"^context-(\d{4}-\d{2}-\d{2})\.json(\.dbk2)?$")
+PLACE = re.compile(r"^place-(\d{8}T\d{6})Z\.json(\.dbk2)?$")
+
+
+def plain_start(p: Path) -> datetime | None:
+    """The exact start of a plain recording from its day folder and name."""
+    m, d = PLAIN.match(p.name), DAY.match(p.parent.name)
+    if not m or not d:
+        return None
+    h, mi, s, sign, oh, om = m.groups()
+    tz = timezone(timedelta(hours=int(oh), minutes=int(om)) * (-1 if sign == "-" else 1))
+    return datetime(int(d[1]), int(d[2]), int(d[3]), int(h), int(mi), int(s), tzinfo=tz).astimezone(timezone.utc)
 
 
 def parse_time(s: str) -> datetime:
@@ -62,11 +76,18 @@ def expired(root: Path, days: int, now: datetime) -> list[Path]:
             if datetime.strptime(place.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc) <= cutoff:
                 out.append(p)
             continue
-        m = NAME.match(p.name)
-        if not p.is_file() or not m:
+        if not p.is_file():
             continue
-        start = datetime.strptime(m.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
-        original = p.name.rsplit(".", 1)[0]
+        m = NAME.match(p.name)
+        if m:
+            start = datetime.strptime(m.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
+            original = p.name.rsplit(".", 1)[0]
+        else:
+            start = plain_start(p)
+            if start is None:
+                continue
+            # The vault knows a plain recording by the watch-style name from its start.
+            original = f"daybook-{start:%Y%m%dT%H%M%S}Z-0000.m4a"
         covered = any(start < e and start + timedelta(minutes=2) > s for s, e in windows)
         if start <= cutoff and original not in kept_files and not covered:
             out.append(p)
