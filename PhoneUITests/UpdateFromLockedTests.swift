@@ -19,11 +19,17 @@ final class UpdateFromLockedTests: XCTestCase {
         app.launch()
 
         // 1. What build 15 left is listed and still plays (opened with the old key).
+        var files: [String] = []
+        for _ in 0..<30 {
+            files = try nasFiles()
+            if files.filter({ $0.hasSuffix(".dbk2") }).count == 4 { break }
+            Thread.sleep(forTimeInterval: 2)
+        }
+        XCTAssertEqual(files.filter { $0.hasSuffix(".dbk2") }.count, 4, "seeded: \(files)")
         let stretch = app.buttons["stretch-daybook-20270115T080000Z-0000.m4a"]
+        app.swipeDown()  // list the NAS again
         for _ in 0..<6 where !stretch.waitForExistence(timeout: 10) { app.swipeDown() }
         XCTAssertTrue(stretch.exists, "the locked recordings should be listed; screen was:\n\(app.debugDescription)")
-        var files = try nasFiles()
-        XCTAssertEqual(files.filter { $0.hasSuffix(".dbk2") }.count, 4, "seeded: \(files)")
         stretch.tap()
         XCTAssertTrue(wait(stretch, for: "playing", timeout: 20), "a locked recording should still play")
         stretch.tap()

@@ -22,9 +22,9 @@ final class NASSetupTests: XCTestCase {
         // 1. Nothing listening at that address.
         let address = app.textFields["nasAddress"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
-        address.tap(); address.typeText("http://127.0.0.1:9/daybook")
+        address.replaceText("http://127.0.0.1:9/daybook")
         let user = app.textFields["nasUser"]
-        user.tap(); user.typeText("tester")
+        user.replaceText("tester")
         let password = app.secureTextFields["nasPassword"]
         password.tap(); password.typeText("wrong-pass")
         let save = app.buttons["nasSave"]
@@ -36,8 +36,7 @@ final class NASSetupTests: XCTestCase {
         if !settingsHeadline.label.contains("can't reach") { return }  // the rest can't pass; the screen dump says why
 
         // 2. The right address, the wrong password.
-        address.tap()
-        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + nas)
+        address.replaceText(nas)
         app.buttons["checkSignIn"].tap()
         XCTAssertTrue(waitFor(settingsHeadline, contains: "didn't accept", timeout: 40), "got: \(settingsHeadline.label)")
 
