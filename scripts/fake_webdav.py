@@ -49,7 +49,19 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not t.exists():
             return self._reply(404)
-        body = b'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/daybook/</d:href></d:response></d:multistatus>'
+
+        def entry(p):
+            rel = "/daybook/" + str(p.relative_to(ROOT)).replace("\\", "/") if p != ROOT else "/daybook/"
+            if p.is_dir() and not rel.endswith("/"):
+                rel += "/"
+            size = "" if p.is_dir() else f"<d:getcontentlength>{p.stat().st_size}</d:getcontentlength>"
+            return f"<d:response><d:href>{rel}</d:href><d:propstat><d:prop>{size}</d:prop></d:propstat></d:response>"
+
+        items = [t]
+        if self.headers.get("Depth", "1") != "0" and t.is_dir():
+            items += sorted(t.iterdir())
+        body = ('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">' + "".join(entry(p) for p in items)
+                + "</d:multistatus>").encode()
         self._reply(207, body, "application/xml")
 
     def do_MKCOL(self):

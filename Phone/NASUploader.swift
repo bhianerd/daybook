@@ -26,16 +26,23 @@ final class NASUploader: ObservableObject {
         didSet {
             save()
             // A new address or user name hasn't been checked yet.
-            if settings != oldValue { signIn = nil }
+            if settings != oldValue { signIn = nil; credentialRevision += 1 }
             refreshState()
         }
     }
     /// The recording key's code, for checking the PC got the same key when paired.
     @Published private(set) var fingerprint: String?
     @Published private(set) var keyError: String?
+    /// Whether the PC took its copy of the key (the pairing file was written, then deleted by
+    /// `daybook pair`): a second copy that survives losing the iPhone.
+    @Published private(set) var pcPaired = UserDefaults.standard.bool(forKey: "nas.pcPaired")
     /// Shown once after "Pair your PC": the one-time code to type on the PC.
     @Published private(set) var pairingCode: String?
-    @Published private(set) var status = "Not set up"
+    /// What the last upload or pairing did; empty until one has run.
+    @Published private(set) var status = ""
+    /// Bumped whenever the address, user name or password changes, so an answer that
+    /// comes back for the old ones isn't shown as the result for the new ones.
+    private var credentialRevision = 0
     @Published private(set) var lastUpload: Date?
     @Published private(set) var busy = false
     /// The headline state for the main screen. Only sign-in checks and setup steps change
@@ -78,7 +85,7 @@ final class NASUploader: ObservableObject {
         // iPhone UI test: start from a clean NAS setup (-DaybookResetNAS YES).
         if UserDefaults.standard.bool(forKey: "DaybookResetNAS") {
             for k in ["nas.settings", "nas.publicKey", "nas.keyURL", "nas.recordingPublicKey", "nas.signIn",
-                      "nas.checkedAt", "nas.sentCount", "nas.lastUpload"] {
+                      "nas.checkedAt", "nas.sentCount", "nas.lastUpload", "nas.pcPaired", "nas.pairingPending", "key.backupChecked"] {
                 UserDefaults.standard.removeObject(forKey: k)
             }
             SecItemDelete([kSecClass as String: kSecClassGenericPassword,
@@ -96,6 +103,8 @@ final class NASUploader: ObservableObject {
         UserDefaults.standard.removeObject(forKey: "nas.keyURL")
         if let pk = publicKey { fingerprint = Self.fingerprint(of: pk) }
         lastUpload = UserDefaults.standard.object(forKey: "nas.lastUpload") as? Date
+        sentCount = UserDefaults.standard.integer(forKey: "nas.sentCount")  // after the test reset above
+        pcPaired = UserDefaults.standard.bool(forKey: "nas.pcPaired")
         UIDevice.current.isBatteryMonitoringEnabled = true
         refreshState()
     }
@@ -146,6 +155,7 @@ final class NASUploader: ObservableObject {
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let result = SecItemAdd(add as CFDictionary, nil)
         signIn = nil
+        credentialRevision += 1
         refreshState()
         return result == errSecSuccess ? nil : result
     }
@@ -156,20 +166,26 @@ final class NASUploader: ObservableObject {
     func checkSignIn() async {
         guard !trimmedURL.isEmpty, hasPassword else { refreshState(); return }
         ensureKey()
+        let revision = credentialRevision
+        func record(_ result: NASStatus.SignIn) {
+            guard revision == credentialRevision else { return }  // the settings changed meanwhile
+            signIn = result
+        }
         do {
             let (_, resp) = try await request("PROPFIND", path: "", headers: ["Depth": "0"])
             guard [200, 207].contains(resp.statusCode) else {
-                signIn = .failed(NASStatus.reason(httpStatus: resp.statusCode))
+                record(.failed(NASStatus.reason(httpStatus: resp.statusCode)))
                 refreshState()
                 return
             }
-            signIn = .ok
+            record(.ok)
+            await checkPairing()
         } catch NASError.auth {
-            signIn = .failed(NASStatus.reason(httpStatus: 401))
+            record(.failed(NASStatus.reason(httpStatus: 401)))
         } catch NASError.badURL {
-            signIn = .failed("the NAS address doesn't look right")
+            record(.failed("the NAS address doesn't look right"))
         } catch {
-            signIn = .failed(NASStatus.reason(httpStatus: nil, networkError: error.localizedDescription))
+            record(.failed(NASStatus.reason(httpStatus: nil, networkError: error.localizedDescription)))
         }
         UserDefaults.standard.set(Date(), forKey: "nas.checkedAt")
         refreshState()
@@ -195,10 +211,12 @@ final class NASUploader: ObservableObject {
         busy = true
         defer { busy = false }
         let code = RecordingKey.newPairingCode()
+        pairingCode = nil  // an older code stops matching once the file is replaced
         do {
             let file = try RecordingKey.pairingFile(key: key, code: code)
             try await put(file, path: RecordingKey.pairingFileName, try destination())
             pairingCode = code
+            UserDefaults.standard.set(true, forKey: "nas.pairingPending")
             status = "On your PC, run: daybook pair \(code)"
         } catch {
             status = "Couldn't write the pairing file: \(error.localizedDescription)"
@@ -252,6 +270,8 @@ final class NASUploader: ObservableObject {
         let fm = FileManager.default
         let names = ((try? fm.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
         var sent = 0, failed = 0
+        var reachedNAS = false  // only a write the NAS accepted says the sign-in works
+        let revision = credentialRevision
         let dayFormat = DateFormatter()
         dayFormat.dateFormat = "yyyy-MM-dd"
         for name in names {
@@ -264,7 +284,10 @@ final class NASUploader: ObservableObject {
                     let day = dayFormat.string(from: chunk.start)
                     try await makeFolder(day, dest)
                     try await put(sealed, path: "\(day)/\(name).dbk2", dest)
-                    try fm.removeItem(at: local)
+                    reachedNAS = true
+                    // Kept on the iPhone for a week in Uploaded/ (so it can still be played
+                    // right away), then deleted; the NAS copy is the one that counts.
+                    try PhoneInbox.keepAfterUpload(local, name: name)
                     sent += 1
                     sentCount += 1
                     UserDefaults.standard.set(sentCount, forKey: "nas.sentCount")
@@ -272,6 +295,7 @@ final class NASUploader: ObservableObject {
                     let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
                     try await makeFolder("context", dest)
                     try await put(sealed, path: "context/\(name).dbk2", dest)
+                    reachedNAS = true
                     try fm.removeItem(at: local)
                 } else if let arrived = PlaceFile.arrival(name) {
                     let sealed = try Self.seal(try Data(contentsOf: local), name: name, to: dest.recipient)
@@ -279,26 +303,55 @@ final class NASUploader: ObservableObject {
                     try await makeFolder("places", dest)
                     try await makeFolder("places/\(day)", dest)
                     try await put(sealed, path: "places/\(day)/\(name).dbk2", dest)
+                    reachedNAS = true
                     try fm.removeItem(at: local)
                 } else if name.range(of: #"^keep-\d{8}T\d{6}Z\.json$"#, options: .regularExpression) != nil {
                     try await makeFolder("keeps", dest)
                     try await put(try Data(contentsOf: local), path: "keeps/\(name)", dest)
+                    reachedNAS = true
                     try fm.removeItem(at: local)
                 }
             } catch {
                 failed += 1
                 status = "Upload stopped: \(error.localizedDescription)"
-                if case NASError.auth = error { signIn = .failed(NASStatus.reason(httpStatus: 401)); refreshState() }
+                if case NASError.auth = error, revision == credentialRevision { signIn = .failed(NASStatus.reason(httpStatus: 401)); refreshState() }
                 break  // try again next time rather than hammering a NAS that's away
             }
         }
         if failed == 0 {
-            if signIn != .ok { signIn = .ok; refreshState() }
+            if reachedNAS, revision == credentialRevision, signIn != .ok { signIn = .ok; refreshState() }
             lastUpload = Date()
             UserDefaults.standard.set(lastUpload, forKey: "nas.lastUpload")
             status = sent > 0 ? "Sent \(sent) recording(s) to the NAS" : "Nothing waiting"
         }
         return sent
+    }
+
+    /// After Pair your PC: once the PC has deleted the pairing file, it has the key.
+    func checkPairing() async {
+        guard UserDefaults.standard.bool(forKey: "nas.pairingPending"),
+              let (_, resp) = try? await request("HEAD", path: RecordingKey.pairingFileName) else { return }
+        if resp.statusCode == 404 {
+            pcPaired = true
+            UserDefaults.standard.set(true, forKey: "nas.pcPaired")
+            UserDefaults.standard.removeObject(forKey: "nas.pairingPending")
+        }
+    }
+
+    // MARK: reading back (for NASLibrary)
+
+    /// The entries in a NAS folder ("" is the daybook folder). The folder itself is among
+    /// them; callers pick what they want by name.
+    func list(_ path: String) async throws -> [PropfindParser.Entry] {
+        let (data, resp) = try await request("PROPFIND", path: path, headers: ["Depth": "1"])
+        guard [200, 207].contains(resp.statusCode) else { throw NASError.http(resp.statusCode, "listing \(path)") }
+        return PropfindParser.parse(data)
+    }
+
+    func fetch(_ path: String) async throws -> Data {
+        let (data, resp) = try await request("GET", path: path)
+        guard resp.statusCode == 200 else { throw NASError.http(resp.statusCode, "fetching a recording") }
+        return data
     }
 
     private func makeFolder(_ path: String, _ dest: Destination) async throws {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0 (build 15)
+
+What to Test: The iPhone's home screen now shows your recordings on the NAS too, by day, and plays them (it fetches and unlocks each one with the iPhone's key). After a recording goes to the NAS, the iPhone keeps its copy for 7 days so it plays right away; Settings shows how much space that takes. If your recording key might not survive losing the iPhone, the home screen says so: tap "iCloud Keychain is on" once you've checked, or pair your PC for a second copy. Short clips show one time instead of "8:00 AM to 8:00 AM". The NAS line in setup is no longer cut off, and the watch's Start/Stop button is smaller so the line under it fits.
+
 ## 0.11.0 (build 14)
 
 What to Test: A simpler Daybook. On the watch: one big Start/Stop button with what it's doing under it, Send to iPhone, and Keep this conversation only while recording; everything else is in Settings, with the battery test under Testing. On the iPhone: your recordings by day, in stretches of time (tap one to play it), with one line on top saying whether everything is saved to your NAS. Settings is behind the gear. When you open the iPhone app after updating, a short setup shows only what's left: try the watch once (record a few words, tap Send to iPhone, then play it right there). Settings > Run setup again shows all of it.

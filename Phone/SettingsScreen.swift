@@ -24,6 +24,8 @@ struct SettingsScreen: View {
                 Text(NASStatus.audioLine(onIPhone: inbox.chunkCount, sentToNAS: nas.sentCount))
                     .font(.footnote).foregroundStyle(.secondary)
                     .accessibilityIdentifier("nasAudioLine")
+                Text("Copies already on your NAS stay on this iPhone for \(PhoneInbox.keepDays) days so they play right away, then they're deleted here. Now: \(String(format: "%.1f", inbox.uploadedMB)) MB.")
+                    .font(.footnote).foregroundStyle(.secondary)
             } header: {
                 Text("Where recordings go")
             }

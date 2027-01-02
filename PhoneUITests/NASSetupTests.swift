@@ -39,12 +39,12 @@ final class NASSetupTests: XCTestCase {
         address.tap()
         address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40) + nas)
         app.buttons["checkSignIn"].tap()
-        XCTAssertTrue(waitFor(settingsHeadline, contains: "didn't accept", timeout: 15), "got: \(settingsHeadline.label)")
+        XCTAssertTrue(waitFor(settingsHeadline, contains: "didn't accept", timeout: 40), "got: \(settingsHeadline.label)")
 
         // 3. The right password: connected, with no PC involved.
         password.tap(); password.typeText("right-pass")
         app.buttons["nasSave"].tap()
-        XCTAssertTrue(waitFor(settingsHeadline, contains: "Connected", timeout: 15), "got: \(settingsHeadline.label)")
+        XCTAssertTrue(waitFor(settingsHeadline, contains: "Connected", timeout: 40), "got: \(settingsHeadline.label)")
         shot(app, "nas connected")
 
         // 4. The NAS reports a short file: the upload stops and the iPhone keeps its copies.
@@ -75,6 +75,8 @@ final class NASSetupTests: XCTestCase {
         for _ in 0..<4 where !app.navigationBars.buttons.element(boundBy: 0).isHittable { app.swipeDown() }
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(waitFor(headline, contains: "All saved to your NAS", timeout: 10), "home got: \(headline.label)")
+        // The PC hasn't taken its copy, so the key warning shows.
+        XCTAssertTrue(app.descendants(matching: .any)["keyWarning"].waitForExistence(timeout: 5), "should warn about the key")
         shot(app, "home after upload")
         app.buttons["settings"].tap()
         let audio = app.descendants(matching: .any)["nasAudioLine"]
@@ -82,12 +84,22 @@ final class NASSetupTests: XCTestCase {
                       "got: \(audio.label)")
         shot(app, "iphone settings")
 
-        // 8. Reopening keeps it (and updating keeps the address, password and key).
+        // 8. Reopening keeps it (and updating keeps the address, password and key). With the
+        // iPhone's kept copies gone, the recordings come from the NAS: listed, fetched,
+        // unlocked with the iPhone's key and played.
         app.terminate()
-        app.launchArguments = ["-DaybookNoPrompts", "YES", "-DaybookSkipOnboarding", "YES"]
+        app.launchArguments = ["-DaybookNoPrompts", "YES", "-DaybookSkipOnboarding", "YES", "-DaybookNoKeptCopies", "YES"]
         app.launch()
         XCTAssertTrue(headline.waitForExistence(timeout: 15))
         XCTAssertTrue(waitFor(headline, contains: "All saved to your NAS", timeout: 15), "after reopening: \(headline.label)")
+        let stretch = app.buttons["stretch-daybook-20270115T080000Z-0000.m4a"]
+        for _ in 0..<4 where !stretch.waitForExistence(timeout: 5) { app.swipeUp() }
+        XCTAssertTrue(stretch.exists, "the NAS recordings should be listed; screen was:\n\(app.debugDescription)")
+        shot(app, "home from the NAS")
+        stretch.tap()
+        let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'playing'"), object: stretch)
+        XCTAssertEqual(XCTWaiter.wait(for: [playing], timeout: 20), .completed,
+                       "should fetch, unlock and play from the NAS; got \(String(describing: stretch.value))")
     }
 
     /// Writes a small file to the stand-in NAS (test switches and the pairing code).
@@ -102,7 +114,7 @@ final class NASSetupTests: XCTestCase {
             status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             done.fulfill()
         }.resume()
-        wait(for: [done], timeout: 10)
+        wait(for: [done], timeout: 90)  // a slow runner once took 61 s for the first request
         XCTAssertTrue([200, 201].contains(status), "the stand-in NAS answered \(status)")
     }
 

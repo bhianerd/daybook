@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// First-run setup on the iPhone, one thing per screen. Steps already done are skipped,
 /// so an update only shows what's left. Settings > Run setup again starts it over.
@@ -171,20 +172,25 @@ private struct NASStep: View {
                     .accessibilityIdentifier("nasPassword")
             }
             .textFieldStyle(.roundedBorder)
+        } buttons: {
+            // With the buttons, so it's never hidden under them or the keyboard.
             if checking {
                 ProgressView("Checking the sign-in…")
             } else if nas.state.hasAddress && nas.state.hasPassword {
                 Label(nas.state.headline, systemImage: connected ? "checkmark.circle.fill"
                                                                  : (nas.state.isProblem ? "xmark.circle.fill" : "clock"))
                     .foregroundStyle(connected ? Color.green : (nas.state.isProblem ? Color.orange : Color.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("nasResult")
             }
-        } buttons: {
             if connected {
                 Button("Next", action: next).buttonStyle(.borderedProminent).controlSize(.large)
                     .accessibilityIdentifier("onboardingNext")
             } else {
                 Button("Test the sign-in") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     Task {
                         checking = true
                         if !password.isEmpty, nas.setPassword(password) == nil { password = "" }

@@ -9,7 +9,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: 8) {
                     RecordButton()
                     StatusLine()
                     if let m = c.lastMessage, c.lastMessageWarns {
@@ -84,14 +84,14 @@ private struct RecordButton: View {
                     .shadow(color: tint.opacity(0.6), radius: recording ? 10 : 4)
                 VStack(spacing: 3) {
                     Image(systemName: recording ? "stop.fill" : "mic.fill")
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 20, weight: .bold))
                         .contentTransition(.symbolEffect(.replace))
                     Text(recording ? "Stop" : (c.status == .interrupted ? "Resume" : "Start"))
                         .font(Theme.title(.headline))
                 }
                 .foregroundStyle(recording ? .white : .black)
             }
-            .frame(width: 108, height: 108)
+            .frame(width: 84, height: 84)
         }
         .buttonStyle(.plain)
         .sensoryFeedback(.impact, trigger: recording)
@@ -149,7 +149,7 @@ private struct StatusLine: View {
         case .interrupted: return "A call or Siri stopped the mic. Tap Resume."
         case .failed(let why): return why
         case .idle:
-            if c.charging { return "Mic off while charging. It starts when you open Daybook off the charger." }
+            if c.charging { return "Mic off while charging." }
             return c.offByUser ? "You turned it off. Tap Start to record." : "Tap Start to record."
         }
     }
