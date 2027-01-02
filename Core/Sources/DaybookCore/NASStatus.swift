@@ -16,34 +16,24 @@ public struct NASStatus: Codable, Equatable, Sendable {
     /// The last sign-in check, and when. Nil until one has run for the current address.
     public var signIn: SignIn?
     public var checkedAt: Date?
-    /// The iPhone's recording key is made and saved: uploads can run.
-    public var keyReady = false
-    /// Why the key couldn't be saved, if it couldn't.
-    public var keyError: String?
-    /// Whether the key is an iCloud Keychain item (it reaches a new iPhone only if
-    /// iCloud Keychain is on, which the app can't check).
-    public var keySynced = false
 
     public init() {}
 
     public var headline: String {
         if !hasAddress { return "Not set up: add the NAS address" }
         if !hasUser || !hasPassword { return "Add the NAS user name and password" }
-        if let keyError { return "Can't save the recording key: \(keyError)" }
         switch signIn {
         case nil:
             return "Password saved. Checking the sign-in…"
         case .failed(let why):
             return "Can't sign in to the NAS: \(why)"
         case .ok:
-            return keyReady ? "Connected: recordings go to the NAS while the iPhone charges"
-                            : "Signed in. Setting up the recording key…"
+            return "Connected: recordings go to the NAS while the iPhone charges"
         }
     }
 
     /// Whether the headline is a problem, for the warning color.
     public var isProblem: Bool {
-        if keyError != nil { return true }
         if case .failed = signIn { return true }
         return false
     }

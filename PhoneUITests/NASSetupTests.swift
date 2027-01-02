@@ -3,12 +3,12 @@ import XCTest
 /// The whole NAS path against a stand-in WebDAV folder on the test machine
 /// (scripts/fake_webdav.py on 127.0.0.1:8089, test login only): NAS unreachable, wrong
 /// password, the right one, an upload the NAS reports short (the iPhone keeps its copy),
-/// a full upload, and pairing the PC. After the test, scripts/verify_nas_roundtrip.py opens
-/// the uploaded files with the key from the pairing file, as the PC will.
+/// a full upload as plain audio files, and playing them back from the NAS.
 final class NASSetupTests: XCTestCase {
     private let nas = "http://127.0.0.1:8089/daybook"
 
     func testNASWorksOnItsOwnEndToEnd() throws {
+        try setToy("test-wipe.txt", "")
         try setToy("test-short-head.txt", "off")
         let app = XCUIApplication()
         app.launchArguments = ["-DaybookNoPrompts", "YES", "-DaybookResetNAS", "YES", "-DaybookSampleClips", "YES",
@@ -59,24 +59,11 @@ final class NASSetupTests: XCTestCase {
         send.tap()
         XCTAssertTrue(waitFor(note, contains: "Sent 2 recording", timeout: 20), "got: \(note.label)")
 
-        // 6. Pair the PC: the code goes to the stand-in NAS for the check after the test.
-        let pair = app.buttons["pairPC"]
-        for _ in 0..<4 where !pair.isHittable { app.swipeUp() }
-        pair.tap()
-        let codeRow = app.descendants(matching: .any)["pairingCode"]
-        XCTAssertTrue(codeRow.waitForExistence(timeout: 15))
-        let text = codeRow.label + " " + ((codeRow.value as? String) ?? "")
-        let code = try XCTUnwrap(text.range(of: #"[0-9A-Z]{4}(-[0-9A-Z]{4}){4}"#, options: .regularExpression)
-            .map { String(text[$0]) }, "no code in: \(text)")
-        try setToy("test-pairing-code.txt", code)
-        shot(app, "paired")
-
         // 7. The main screen says where the audio is.
         for _ in 0..<4 where !app.navigationBars.buttons.element(boundBy: 0).isHittable { app.swipeDown() }
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(waitFor(headline, contains: "All saved to your NAS", timeout: 10), "home got: \(headline.label)")
-        // The PC hasn't taken its copy, so the key warning shows.
-        XCTAssertTrue(app.descendants(matching: .any)["keyWarning"].waitForExistence(timeout: 5), "should warn about the key")
+        XCTAssertFalse(app.descendants(matching: .any)["keyWarning"].exists, "there's no key any more")
         shot(app, "home after upload")
         app.buttons["settings"].tap()
         let audio = app.descendants(matching: .any)["nasAudioLine"]
@@ -84,9 +71,8 @@ final class NASSetupTests: XCTestCase {
                       "got: \(audio.label)")
         shot(app, "iphone settings")
 
-        // 8. Reopening keeps it (and updating keeps the address, password and key). With the
-        // iPhone's kept copies gone, the recordings come from the NAS: listed, fetched,
-        // unlocked with the iPhone's key and played.
+        // 8. Reopening keeps it (and updating keeps the address and password). With the
+        // iPhone's kept copies gone, the recordings come from the NAS: listed, fetched and played.
         app.terminate()
         app.launchArguments = ["-DaybookNoPrompts", "YES", "-DaybookSkipOnboarding", "YES", "-DaybookNoKeptCopies", "YES"]
         app.launch()

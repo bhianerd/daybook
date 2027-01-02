@@ -5,8 +5,8 @@ import Foundation
 ///
 /// Uses Core Location's visit monitoring, the low-power kind iOS itself uses for
 /// Significant Locations: no GPS tracking, just "arrived here at 9:12, left at 11:40".
-/// Each visit becomes `place-<arrival>Z.json` in the upload folder, and NASUploader seals
-/// it to the recording key like the audio before it leaves the phone. iOS relaunches the app
+/// Each visit becomes `place-<arrival>Z.json` in the upload folder, and NASUploader puts
+/// it in the NAS's places/<day>/ folder. iOS relaunches the app
 /// in the background for a visit, so the manager is set up at launch.
 @MainActor
 final class PlaceLogger: NSObject, ObservableObject, CLLocationManagerDelegate {

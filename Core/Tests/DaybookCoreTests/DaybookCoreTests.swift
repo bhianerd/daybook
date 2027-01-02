@@ -348,20 +348,10 @@ final class NASStatusTests: XCTestCase {
         s.hasPassword = true
         XCTAssertEqual(s.headline, "Password saved. Checking the sign-in…")
         s.signIn = .ok
-        XCTAssertEqual(s.headline, "Signed in. Setting up the recording key…")
-        s.keyReady = true
         XCTAssertEqual(s.headline, "Connected: recordings go to the NAS while the iPhone charges")
         XCTAssertFalse(s.isProblem)
         // Nothing about the PC: the NAS works on its own.
         XCTAssertFalse(s.headline.contains("PC"))
-    }
-
-    func testKeyProblemComesFirst() {
-        var s = NASStatus()
-        s.hasAddress = true; s.hasUser = true; s.hasPassword = true; s.signIn = .ok
-        s.keyError = "the keychain said -34018"
-        XCTAssertTrue(s.headline.hasPrefix("Can't save the recording key"))
-        XCTAssertTrue(s.isProblem)
     }
 
     func testFailedSignInSaysWhy() {
@@ -400,7 +390,7 @@ final class StretchTests: XCTestCase {
     func testHomeStatusLine() {
         var nas = NASStatus()
         XCTAssertTrue(HomeStatus.line(nas: nas, waitingSeconds: 0, waitingClips: 0).needsYou)
-        nas.hasAddress = true; nas.hasUser = true; nas.hasPassword = true; nas.signIn = .ok; nas.keyReady = true
+        nas.hasAddress = true; nas.hasUser = true; nas.hasPassword = true; nas.signIn = .ok
         XCTAssertEqual(HomeStatus.line(nas: nas, waitingSeconds: 0, waitingClips: 0).text, "All saved to your NAS")
         XCTAssertTrue(HomeStatus.line(nas: nas, waitingSeconds: 720, waitingClips: 5).text.hasPrefix("12 minutes waiting to upload"))
         nas.signIn = .failed("the NAS didn't accept the user name or password")
@@ -410,17 +400,7 @@ final class StretchTests: XCTestCase {
     }
 }
 
-final class KeyWarningAndRangeTests: XCTestCase {
-    func testKeyWarning() {
-        XCTAssertNil(HomeStatus.keyWarning(keyReady: false, synced: false, pcPaired: false, acknowledged: false))
-        XCTAssertNil(HomeStatus.keyWarning(keyReady: true, synced: false, pcPaired: true, acknowledged: false))
-        XCTAssertTrue(HomeStatus.keyWarning(keyReady: true, synced: false, pcPaired: false, acknowledged: true)!
-            .hasPrefix("Your recording key is only on this iPhone"), "confirming iCloud can't hide a key that isn't in it")
-        XCTAssertTrue(HomeStatus.keyWarning(keyReady: true, synced: true, pcPaired: false, acknowledged: false)!
-            .contains("only if iCloud Keychain is on"))
-        XCTAssertNil(HomeStatus.keyWarning(keyReady: true, synced: true, pcPaired: false, acknowledged: true))
-    }
-
+final class RangeTests: XCTestCase {
     func testShortStretchShowsOneTime() {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         let f = DateFormatter(); f.dateFormat = "h:mm a"; f.timeZone = TimeZone(identifier: "UTC")
@@ -431,3 +411,29 @@ final class KeyWarningAndRangeTests: XCTestCase {
     }
 }
 
+
+final class NASNameTests: XCTestCase {
+    func testReadableNameKeepsTheExactTime() {
+        let t = Date(timeIntervalSince1970: 1_798_833_932)  // 2027-01-01 14:05:32 CST
+        let cst = TimeZone(identifier: "America/Chicago")!
+        let p = NASName.path(start: t, timeZone: cst)
+        XCTAssertEqual(p.full, "2027-01-01/14-05-32_UTC-0600.m4a")
+        XCTAssertEqual(NASName.parse(day: p.day, file: p.file), t)
+        let ist = NASName.path(start: t, timeZone: TimeZone(identifier: "Asia/Kolkata")!)
+        XCTAssertEqual(ist.full, "2027-01-02/01-35-32_UTC+0530.m4a")
+        XCTAssertEqual(NASName.parse(day: ist.day, file: ist.file), t)
+        XCTAssertEqual(NASName.parse(day: "2027-01-01", file: "14-05-32_UTC-0600_2.m4a"), t, "a second file in the same second")
+        XCTAssertNil(NASName.parse(day: "2027-01-01", file: "notes.txt"))
+    }
+
+    func testLockedFilesMoveToPlainNames() {
+        let utc = TimeZone(identifier: "UTC")!
+        XCTAssertEqual(NASName.plainPath(forLocked: "2027-01-15/daybook-20270115T080000Z-0000.m4a.dbk2", timeZone: utc),
+                       "2027-01-15/08-00-00_UTC+0000.m4a")
+        XCTAssertEqual(NASName.plainPath(forLocked: "context/context-2027-01-15.json.dbk2", timeZone: utc),
+                       "context/context-2027-01-15.json")
+        XCTAssertEqual(NASName.plainPath(forLocked: "places/2027-01-15/place-20270115T080000Z.json.dbk2", timeZone: utc),
+                       "places/2027-01-15/place-20270115T080000Z.json")
+        XCTAssertNil(NASName.plainPath(forLocked: "2027-01-15/08-00-00_UTC+0000.m4a"))
+    }
+}

@@ -1,16 +1,11 @@
-import CommonCrypto
 import CryptoKit
 import Foundation
 import Security
 
-/// The key recordings are locked to before they leave the iPhone. The iPhone makes it
-/// itself the first time the NAS is set up, so the NAS works without the PC.
-///
-/// The private half is kept in the keychain as a synchronizable item, so with iCloud
-/// Keychain on it also reaches your other Apple devices and a new or restored iPhone
-/// (end-to-end encrypted by Apple). With iCloud Keychain off it stays on this iPhone only.
-/// It is never written to the NAS in the clear: the PC gets it once, through a file
-/// locked with a one-time pairing code (see `pairingFile`).
+/// The key builds 13 to 15 locked recordings to before uploading them (".dbk2" files).
+/// Since build 16 recordings go to the NAS as plain audio, so nothing new is locked. The
+/// key stays in the keychain only until every locked file on the NAS has been turned into
+/// a plain one (LockedConverter), then it's deleted. A new install never makes one.
 enum RecordingKey {
     private static let service = "daybook.recordingkey"
     private static let account = "x25519"
@@ -36,17 +31,8 @@ enum RecordingKey {
         return try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: d)
     }
 
-    /// Whether the saved key is a synchronizable (iCloud Keychain) item.
-    static func isSynchronizable() -> Bool {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                kSecAttrService as String: service, kSecAttrAccount as String: account,
-                                kSecAttrSynchronizable as String: kCFBooleanTrue as Any,
-                                kSecMatchLimit as String: kSecMatchLimitOne]
-        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
-    }
-
-    /// Returns the saved key, or makes one, saves it and reads it back. Nothing may be
-    /// locked to a key until this returns, since audio locked to a lost key is gone.
+    /// Makes a key the way builds 13 to 15 did. Only the update test uses it, to put
+    /// locked recordings on the stand-in NAS.
     static func loadOrCreate() throws -> Curve25519.KeyAgreement.PrivateKey {
         if let k = existing() { return k }
         let key = Curve25519.KeyAgreement.PrivateKey()
@@ -68,53 +54,10 @@ enum RecordingKey {
         return saved
     }
 
-    // MARK: - pairing the PC (matches daybook/vault.py open_key_transfer)
-
-    static let pairingFileName = "daybook-key-transfer.dbkx"
-    static let pairingIterations = 600_000
-
-    /// A one-time code: 20 characters from Crockford's base32 (100 bits), in groups of 4.
-    static func newPairingCode() -> String {
-        let alphabet = Array("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
-        var bytes = [UInt8](repeating: 0, count: 20)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        let chars = bytes.map { alphabet[Int($0) % 32] }  // 256 is a multiple of 32: no bias
-        return stride(from: 0, to: 20, by: 4).map { String(chars[$0..<$0 + 4]) }.joined(separator: "-")
-    }
-
-    /// The code as the key derivation sees it: capitals, no dashes or spaces.
-    static func normalized(_ code: String) -> String {
-        code.uppercased().filter { !"- ".contains($0) }
-    }
-
-    /// The private key locked with `code` (PBKDF2-SHA256, then AES-256-GCM), as the JSON
-    /// file the PC's `daybook pair` reads from the NAS.
-    static func pairingFile(key: Curve25519.KeyAgreement.PrivateKey, code: String,
-                            iterations: Int = pairingIterations) throws -> Data {
-        var salt = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, salt.count, &salt)
-        let derived = try pbkdf2(normalized(code), salt: Data(salt), iterations: iterations)
-        let box = try AES.GCM.seal(key.rawRepresentation, using: SymmetricKey(data: derived),
-                                   authenticating: Data("daybook-key-transfer-v1".utf8))
-        let json: [String: Any] = [
-            "v": 1, "kdf": "pbkdf2-sha256", "iter": iterations,
-            "salt": Data(salt).base64EncodedString(),
-            "nonce": box.nonce.withUnsafeBytes { Data($0) }.base64EncodedString(),
-            "ct": (box.ciphertext + box.tag).base64EncodedString(),
-            "fp": NASUploader.fingerprint(of: key.publicKey.rawRepresentation),
-        ]
-        return try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
-    }
-
-    static func pbkdf2(_ password: String, salt: Data, iterations: Int) throws -> Data {
-        var out = [UInt8](repeating: 0, count: 32)
-        let pw = Array(password.utf8)
-        let status = salt.withUnsafeBytes { s in
-            CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pw.map { Int8(bitPattern: $0) }, pw.count,
-                                 s.bindMemory(to: UInt8.self).baseAddress, salt.count,
-                                 CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(iterations), &out, out.count)
-        }
-        guard status == kCCSuccess else { throw KeyError.keychain(OSStatus(status)) }
-        return Data(out)
+    /// Deletes the key, once nothing on the NAS is locked to it any more.
+    static func delete() {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                       kSecAttrService as String: service, kSecAttrAccount as String: account,
+                       kSecAttrSynchronizable as String: kSecAttrSynchronizableAny] as CFDictionary)
     }
 }

@@ -5,8 +5,8 @@ import Photos
 
 /// Extra context for the day log, read on this iPhone: calendar events, workouts and
 /// when photos were taken (times only, never the photos). Written once per day as
-/// `context-YYYY-MM-DD.json` in the upload folder; NASUploader seals it to the recording key
-/// like the audio. Today's file is rewritten as the day goes on.
+/// `context-YYYY-MM-DD.json` in the upload folder; NASUploader puts it in the NAS's
+/// context/ folder. Today's file is rewritten as the day goes on.
 @MainActor
 final class DayContext: ObservableObject {
     static let shared = DayContext()

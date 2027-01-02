@@ -2,10 +2,16 @@
 """A tiny stand-in for the NAS's WebDAV folder, for the iPhone UI tests only.
 
 Serves /daybook/ from a local folder: PROPFIND (207), MKCOL (201, or 405 if it's there),
-PUT, HEAD (with Content-Length) and GET, all behind the test login tester / right-pass
-(401 otherwise). Listens on 127.0.0.1 only. Usage: fake_webdav.py PORT FOLDER
+PUT, HEAD (with Content-Length), GET and DELETE, all behind the test login tester /
+right-pass (401 otherwise). Listens on 127.0.0.1 only. Usage: fake_webdav.py PORT FOLDER
+
+Test switches, written by the UI tests as small files:
+  test-short-head.txt "on"      HEAD reports one byte short (an upload that didn't finish)
+  test-fail-puts-after.txt "N [.ext]"  accept N more uploads (of files ending .ext), then 507
+  test-wipe.txt (any)           empty the folder, for a test that starts from nothing
 """
 import base64
+import shutil
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -79,10 +85,31 @@ class Handler(BaseHTTPRequestHandler):
             return
         n = int(self.headers.get("Content-Length", "0"))
         data = self.rfile.read(n)
+        if t.name == "test-wipe.txt":
+            for p in ROOT.iterdir():
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
+            return self._reply(201)
         if not t.parent.exists():
             return self._reply(409)
+        budget = ROOT / "test-fail-puts-after.txt"
+        if not t.name.startswith("test-") and budget.exists():
+            parts = budget.read_text().split()  # "N" or "N .m4a": count only files ending so
+            if parts and parts[0].isdigit() and (len(parts) < 2 or t.name.endswith(parts[1])):
+                left = int(parts[0])
+                if left <= 0:
+                    return self._reply(507)
+                budget.write_text(" ".join([str(left - 1)] + parts[1:]))
         t.write_bytes(data)
         self._reply(201)
+
+    def do_DELETE(self):
+        t = self._target()
+        if t is None:
+            return
+        if not t.exists():
+            return self._reply(404)
+        shutil.rmtree(t) if t.is_dir() else t.unlink()
+        self._reply(204)
 
     def do_HEAD(self):
         t = self._target()
@@ -93,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
         size = t.stat().st_size
         # The UI test turns this on to check the app keeps its copy when the NAS is short.
         toggle = ROOT / "test-short-head.txt"
-        if t.suffix == ".dbk2" and toggle.exists() and toggle.read_text().strip() == "on":
+        if not t.name.startswith("test-") and toggle.exists() and toggle.read_text().strip() == "on":
             size -= 1
         self._reply(200, length=size)
 
