@@ -1,0 +1,41 @@
+# --- Daybook: never commit personal data, models or secrets ---
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# Secrets and local config
+.env
+.env.*
+*.secrets.toml
+secrets.toml
+config.local.toml
+*.token
+
+# Personal data: audio, transcripts, voiceprints, embeddings
+Daybook/
+data/
+pipeline/data/
+pipeline/work/
+*.wav
+*.m4a
+*.mp3
+*.caf
+*.flac
+*.aac
+*.ogg
+*.opus
+*.npy
+*.npz
+transcript.json
+transcript.md
+whos_this.json
+people.json
+
+# Model caches
+models/
+.cache/
