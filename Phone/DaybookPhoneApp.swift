@@ -297,7 +297,7 @@ struct NASSettingsView: View {
                 .disabled(nas.busy || !nas.isSetUp)
                 .accessibilityIdentifier("sendToNAS")
             } footer: {
-                Text(nas.status).accessibilityIdentifier("nasUploadNote")
+                if !nas.status.isEmpty { Text(nas.status).accessibilityIdentifier("nasUploadNote") }
             }
             Section {
                 if let fp = nas.fingerprint {
