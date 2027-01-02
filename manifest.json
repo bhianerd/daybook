@@ -1,0 +1,95 @@
+[
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "79708234-3D6E-400F-A679-B1E818A7B138",
+        "deviceName" : "Apple Watch SE 3 (40mm)",
+        "exportedFileName" : "F4C703F9-1A71-4BAE-B203-E1B9A81F9567.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "auto test finished_0_DE4A4D3F-69CB-4654-A84F-265A549199B2.png",
+        "timestamp" : 1798867235.212
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "79708234-3D6E-400F-A679-B1E818A7B138",
+        "deviceName" : "Apple Watch SE 3 (40mm)",
+        "exportedFileName" : "EB319048-6F15-4AB5-9590-D2C49AD8D0D9.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "auto test running_0_B5C649B2-4F24-4A2B-8FAD-0AFF3F66E800.png",
+        "timestamp" : 1798867220.079
+      }
+    ],
+    "testIdentifier" : "RecorderFlowTests/testAutomaticBatteryTestRunsAllStepsAndStops()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookWatchUITests/RecorderFlowTests/testAutomaticBatteryTestRunsAllStepsAndStops"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "79708234-3D6E-400F-A679-B1E818A7B138",
+        "deviceName" : "Apple Watch SE 3 (40mm)",
+        "exportedFileName" : "A4FC8109-BE27-4B51-9B3F-1BE49FC4CE32.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "on charger_0_A3986D6E-F991-4C09-85D7-3B8EB4936F49.png",
+        "timestamp" : 1798867245.66
+      }
+    ],
+    "testIdentifier" : "RecorderFlowTests/testOnTheChargerOpeningDoesNotStart()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookWatchUITests/RecorderFlowTests/testOnTheChargerOpeningDoesNotStart"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "79708234-3D6E-400F-A679-B1E818A7B138",
+        "deviceName" : "Apple Watch SE 3 (40mm)",
+        "exportedFileName" : "07034BD4-25FE-4314-8065-573F5DBC4740.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "started on open_0_21F86197-B477-4DE0-BCDB-E9F221601879.png",
+        "timestamp" : 1798867253.173
+      }
+    ],
+    "testIdentifier" : "RecorderFlowTests/testOpeningOffTheChargerStartsByItself()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookWatchUITests/RecorderFlowTests/testOpeningOffTheChargerStartsByItself"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "79708234-3D6E-400F-A679-B1E818A7B138",
+        "deviceName" : "Apple Watch SE 3 (40mm)",
+        "exportedFileName" : "BAC80F32-5C89-4477-A464-220CFBD54FE9.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "sent while recording_0_C2407AB2-6016-4030-B224-5D085752CFBE.png",
+        "timestamp" : 1798867268.861
+      }
+    ],
+    "testIdentifier" : "RecorderFlowTests/testSendWhileRecordingSavesTheLatestAudioAndKeepsRecording()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookWatchUITests/RecorderFlowTests/testSendWhileRecordingSavesTheLatestAudioAndKeepsRecording"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "79708234-3D6E-400F-A679-B1E818A7B138",
+        "deviceName" : "Apple Watch SE 3 (40mm)",
+        "exportedFileName" : "49F2FC47-FA18-4E63-9879-F1058A54B269.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "paused_0_4DF7DEF2-7A0C-46AC-8688-461813DC95DF.png",
+        "timestamp" : 1798867289.495
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "79708234-3D6E-400F-A679-B1E818A7B138",
+        "deviceName" : "Apple Watch SE 3 (40mm)",
+        "exportedFileName" : "4E643889-DD48-456F-9C0D-A877AEF43AC0.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "recording_0_2AD32B75-6C30-489F-B60C-A9D4E18A4690.png",
+        "timestamp" : 1798867282.699
+      }
+    ],
+    "testIdentifier" : "RecorderFlowTests/testStartWriteChunksAndPause()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookWatchUITests/RecorderFlowTests/testStartWriteChunksAndPause"
+  }
+]

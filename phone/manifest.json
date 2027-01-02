@@ -1,0 +1,152 @@
+[
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "2B1A71BF-B335-4A46-879A-972453DA6272.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "iphone home_0_728FCE8E-00AC-461C-961E-DC6D6CC423B3.png",
+        "timestamp" : 1798867618.523
+      }
+    ],
+    "testIdentifier" : "ListenTests/testAStretchPlaysThroughItsClipsThenStops()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookPhoneUITests/ListenTests/testAStretchPlaysThroughItsClipsThenStops"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "C0A61F3D-42E0-47E3-B9C9-45D5F94A9134.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "home from the NAS_0_6ACC417F-0C24-4489-B3AD-3B2C88798AD7.png",
+        "timestamp" : 1798867745.511
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "2CADE786-A5F5-482A-BCB7-26F362344E81.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "iphone settings_0_B088D47B-0C6A-4599-9408-0415EB2A4C71.png",
+        "timestamp" : 1798867730.735
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "3F5D23D6-CCE0-4F6C-9994-DA7D0CAFFF18.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "home after upload_0_2D857D66-662D-4C1B-9F5D-7783A41E76BA.png",
+        "timestamp" : 1798867727.73
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "575DBE14-D33D-4D94-A95B-A20AB8C7D85F.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "nas connected_0_BE189CA6-9FEB-433A-97FC-310A0C774829.png",
+        "timestamp" : 1798867719.41
+      }
+    ],
+    "testIdentifier" : "NASSetupTests/testNASWorksOnItsOwnEndToEnd()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookPhoneUITests/NASSetupTests/testNASWorksOnItsOwnEndToEnd"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "6F7BF891-2099-4A2D-AB41-E6054B005965.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "iphone home after onboarding_0_ACD10310-0A65-4AF5-AF4C-3A46B2B6D827.png",
+        "timestamp" : 1798867858.499
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "AB0E8F7D-4772-4076-9E10-8DA85964384C.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "onboarding 4 watch_0_48563F1C-00B1-44C7-94EF-AA078591AEAD.png",
+        "timestamp" : 1798867855.862
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "F2C6650E-F982-47C3-8E36-0BE37013895A.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "onboarding 3 nas connected_0_CD9DF6E7-0A8D-4ACF-B1ED-CF908C8ABCBE.png",
+        "timestamp" : 1798867851.177
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "7D898743-436D-40B1-9B07-2E0FCCECDEEC.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "onboarding 3 nas_0_B2DB0977-460E-4164-8625-A8628BC4CCD7.png",
+        "timestamp" : 1798867782.673
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "AA440415-0B6E-49D3-BFE1-C0695AD3FC59.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "onboarding 2 permissions_0_61C694A5-C01B-4381-A17F-CB4E2613BAB8.png",
+        "timestamp" : 1798867758.5
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "11208F63-4D7D-44D8-B17F-B4493685EA07.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "onboarding 1 welcome_0_13CA1B7A-9104-4F0F-931F-C352AE996260.png",
+        "timestamp" : 1798867756.762
+      }
+    ],
+    "testIdentifier" : "OnboardingTests/testFreshInstallThenUpdate()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookPhoneUITests/OnboardingTests/testFreshInstallThenUpdate"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "465C1E27-9337-452C-AD84-5C9748081F94.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "home after conversion_0_1C478E39-51E9-4CEF-937E-6E39D17C542A.png",
+        "timestamp" : 1798868030.838
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "A90C1B68-9888-48C4-9BC2-DA5729079630.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "conversion finished_0_60C4AC61-22F0-48E0-BFA8-799C26316889.png",
+        "timestamp" : 1798868014.592
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "2842ADE0-EA39-4B18-B79F-3874B9EB5ECE",
+        "deviceName" : "iPhone 17",
+        "exportedFileName" : "11E35245-CA4D-41B9-B723-E259050AB941.png",
+        "isAssociatedWithFailure" : false,
+        "suggestedHumanReadableName" : "home with locked recordings_0_1ACC0957-76EE-41BF-AAEE-DAE6039B765E.png",
+        "timestamp" : 1798868006.836
+      }
+    ],
+    "testIdentifier" : "UpdateFromLockedTests/testLockedRecordingsTurnIntoPlainFiles()",
+    "testIdentifierURL" : "test://com.apple.xcode/Daybook/DaybookPhoneUITests/UpdateFromLockedTests/testLockedRecordingsTurnIntoPlainFiles"
+  }
+]
